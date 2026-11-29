@@ -1,0 +1,11 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "pitr.novamenu",
+	"name": "Nova Menu",
+	"version": "v0.1.0",
+	"developer": "Pitr",
+	"description": "Vlastni mod menu - Level, Cosmetic, Speedhack, Cheat Safety"
+}

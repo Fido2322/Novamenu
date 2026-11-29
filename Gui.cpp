@@ -1,0 +1,287 @@
+#include "Gui.hpp"
+#include "core/Hacks.hpp"
+
+#include <Geode/Geode.hpp>
+#include <imgui-cocos.hpp>
+#include <algorithm>
+#include <cctype>
+
+using namespace geode::prelude;
+
+namespace nova::gui {
+
+namespace {
+
+constexpr float WINDOW_WIDTH = 190.f;
+
+struct Settings {
+    int menuKey = static_cast<int>(enumKeyCodes::KEY_Tab);
+    float accent[3] = {0.25f, 0.55f, 0.95f}; // vlastni modry akcent
+    float scale = 1.f;
+};
+
+Settings g_settings;
+Hack* g_listening = nullptr;   // hack, kteremu se prave nastavuje klavesa
+bool g_listeningMenuKey = false;
+char g_search[64] = {};
+bool g_resetLayout = false;
+
+void loadSettings() {
+    auto mod = Mod::get();
+    g_settings.menuKey = mod->getSavedValue<int>("ui.menu-key", g_settings.menuKey);
+    g_settings.accent[0] = mod->getSavedValue<float>("ui.accent-r", g_settings.accent[0]);
+    g_settings.accent[1] = mod->getSavedValue<float>("ui.accent-g", g_settings.accent[1]);
+    g_settings.accent[2] = mod->getSavedValue<float>("ui.accent-b", g_settings.accent[2]);
+    g_settings.scale = mod->getSavedValue<float>("ui.scale", g_settings.scale);
+}
+
+void saveSettings() {
+    auto mod = Mod::get();
+    mod->setSavedValue<int>("ui.menu-key", g_settings.menuKey);
+    mod->setSavedValue<float>("ui.accent-r", g_settings.accent[0]);
+    mod->setSavedValue<float>("ui.accent-g", g_settings.accent[1]);
+    mod->setSavedValue<float>("ui.accent-b", g_settings.accent[2]);
+    mod->setSavedValue<float>("ui.scale", g_settings.scale);
+}
+
+std::string keyName(int key) {
+    if (key == 0) return "-";
+    auto name = CCKeyboardDispatcher::get()->keyToString(static_cast<enumKeyCodes>(key));
+    return name ? name : fmt::format("#{}", key);
+}
+
+ImVec4 accent(float mul = 1.f, float alpha = 1.f) {
+    return ImVec4(
+        std::min(g_settings.accent[0] * mul, 1.f),
+        std::min(g_settings.accent[1] * mul, 1.f),
+        std::min(g_settings.accent[2] * mul, 1.f),
+        alpha
+    );
+}
+
+void applyTheme() {
+    auto& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    style.WindowRounding = 6.f;
+    style.FrameRounding = 4.f;
+    style.GrabRounding = 4.f;
+    style.PopupRounding = 4.f;
+    style.WindowBorderSize = 0.f;
+    style.WindowPadding = ImVec2(8.f, 6.f);
+    style.ItemSpacing = ImVec2(6.f, 3.f);
+    style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+    style.ScaleAllSizes(g_settings.scale);
+
+    auto c = style.Colors;
+    c[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.10f, 0.12f, 0.96f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.11f, 0.12f, 0.14f, 0.98f);
+    c[ImGuiCol_Text] = ImVec4(0.92f, 0.93f, 0.95f, 1.f);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.57f, 0.62f, 1.f);
+    c[ImGuiCol_TitleBg] = accent(0.8f);
+    c[ImGuiCol_TitleBgActive] = accent();
+    c[ImGuiCol_TitleBgCollapsed] = accent(0.6f);
+    c[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.17f, 0.20f, 1.f);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.21f, 0.22f, 0.26f, 1.f);
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.25f, 0.26f, 0.30f, 1.f);
+    c[ImGuiCol_CheckMark] = accent(1.2f);
+    c[ImGuiCol_SliderGrab] = accent();
+    c[ImGuiCol_SliderGrabActive] = accent(1.2f);
+    c[ImGuiCol_Button] = ImVec4(0.16f, 0.17f, 0.20f, 1.f);
+    c[ImGuiCol_ButtonHovered] = accent(0.7f);
+    c[ImGuiCol_ButtonActive] = accent();
+    c[ImGuiCol_Header] = accent(0.6f, 0.6f);
+    c[ImGuiCol_HeaderHovered] = accent(0.7f, 0.8f);
+    c[ImGuiCol_HeaderActive] = accent();
+    c[ImGuiCol_Separator] = ImVec4(0.25f, 0.26f, 0.30f, 1.f);
+
+    ImGui::GetIO().FontGlobalScale = g_settings.scale;
+}
+
+bool matchesSearch(Hack const& hack) {
+    if (!g_search[0]) return true;
+    auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        return s;
+    };
+    return lower(hack.name).find(lower(g_search)) != std::string::npos;
+}
+
+void drawHackContext(Hack& hack) {
+    if (ImGui::BeginPopupContextItem(hack.id.c_str())) {
+        ImGui::TextDisabled("%s", hack.desc.c_str());
+        ImGui::Separator();
+        if (hack.type == HackType::Toggle) {
+            ImGui::Text("Klavesa: %s", keyName(hack.key).c_str());
+            if (ImGui::MenuItem("Nastavit klavesu")) {
+                g_listening = &hack;
+            }
+            if (hack.key != 0 && ImGui::MenuItem("Smazat klavesu")) {
+                Hacks::get().setKey(hack, 0);
+            }
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void drawHack(Hack& hack) {
+    auto& hacks = Hacks::get();
+    if (hack.type == HackType::Toggle) {
+        bool v = hack.enabled;
+        if (ImGui::Checkbox(hack.name.c_str(), &v)) {
+            hacks.setEnabled(hack, v);
+        }
+        if (hack.key != 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("[%s]", keyName(hack.key).c_str());
+        }
+    }
+    else {
+        float v = hack.value;
+        ImGui::SetNextItemWidth(-1.f);
+        auto fmtStr = hack.name + ": %.2f";
+        if (ImGui::SliderFloat(("##" + hack.id).c_str(), &v, hack.min, hack.max, fmtStr.c_str())) {
+            hacks.setValue(hack, v);
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            hacks.setValue(hack, 1.f);
+        }
+    }
+    drawHackContext(hack);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ImGui::SetTooltip("%s", hack.desc.c_str());
+    }
+}
+
+void beginWindow(char const* title, int index) {
+    auto cond = g_resetLayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+    float w = WINDOW_WIDTH * g_settings.scale;
+    ImGui::SetNextWindowPos(ImVec2(10.f + index * (w + 8.f), 10.f), cond);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, FLT_MAX));
+    ImGui::Begin(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+}
+
+void drawMenuWindow() {
+    beginWindow("Nova Menu", 0);
+
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputTextWithHint("##search", "Hledat...", g_search, sizeof(g_search));
+
+    ImGui::Text("Menu klavesa:");
+    ImGui::SameLine();
+    auto label = g_listeningMenuKey ? std::string("...") : keyName(g_settings.menuKey);
+    if (ImGui::SmallButton((label + "##menukey").c_str())) {
+        g_listeningMenuKey = true;
+    }
+
+    if (ImGui::ColorEdit3("Akcent", g_settings.accent, ImGuiColorEditFlags_NoInputs)) {
+        applyTheme();
+        saveSettings();
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
+
+    ImGui::SetNextItemWidth(-1.f);
+    float scale = g_settings.scale;
+    if (ImGui::SliderFloat("##scale", &scale, 0.75f, 2.f, "Scale %.2fx")) {
+        g_settings.scale = scale;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        applyTheme();
+        saveSettings();
+    }
+
+    if (ImGui::Button("Reset rozlozeni", ImVec2(-1.f, 0.f))) {
+        g_resetLayout = true;
+    }
+
+    auto& hacks = Hacks::get();
+    if (hacks.safeModeActive()) {
+        ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "Safe Mode aktivni");
+    }
+    ImGui::End();
+}
+
+void drawCategoryWindows() {
+    auto& hacks = Hacks::get();
+    int index = 1;
+    for (auto& category : hacks.categories()) {
+        beginWindow(category.c_str(), index++);
+        for (auto hack : hacks.inCategory(category)) {
+            if (!matchesSearch(*hack)) continue;
+            drawHack(*hack);
+        }
+        ImGui::End();
+    }
+}
+
+void drawListeningPopup() {
+    if (!g_listening && !g_listeningMenuKey) return;
+    auto& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::Begin("##listen", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::Text("Stiskni klavesu pro: %s", g_listening ? g_listening->name.c_str() : "otevreni menu");
+    ImGui::TextDisabled("Esc = zrusit");
+    ImGui::End();
+}
+
+void draw() {
+    drawMenuWindow();
+    drawCategoryWindows();
+    drawListeningPopup();
+    g_resetLayout = false;
+}
+
+} // namespace
+
+void init() {
+    loadSettings();
+    ImGuiCocos::get()
+        .setup([] {
+            ImGui::GetIO().IniFilename = nullptr;
+            applyTheme();
+        })
+        .draw([] { draw(); });
+    ImGuiCocos::get().setVisible(false);
+}
+
+bool handleKey(int key) {
+    auto esc = static_cast<int>(enumKeyCodes::KEY_Escape);
+
+    // nastavovani klavesy
+    if (g_listening) {
+        if (key != esc) Hacks::get().setKey(*g_listening, key);
+        g_listening = nullptr;
+        return true;
+    }
+    if (g_listeningMenuKey) {
+        if (key != esc) {
+            g_settings.menuKey = key;
+            saveSettings();
+        }
+        g_listeningMenuKey = false;
+        return true;
+    }
+
+    // otevreni / zavreni menu
+    if (key == g_settings.menuKey) {
+        ImGuiCocos::get().toggle();
+        return true;
+    }
+
+    // pri psani do vyhledavani keybindy nespoustet
+    if (ImGuiCocos::get().isVisible() && ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) {
+        return false;
+    }
+
+    // keybindy hacku
+    bool consumed = false;
+    for (auto hack : Hacks::get().all()) {
+        if (hack->type == HackType::Toggle && hack->key == key) {
+            Hacks::get().setEnabled(*hack, !hack->enabled);
+            consumed = true;
+        }
+    }
+    return consumed;
+}
+
+} // namespace nova::gui
