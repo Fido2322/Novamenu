@@ -44,6 +44,7 @@ Hack& Hacks::addFloat(std::string id, std::string name, std::string category,
     h.desc = std::move(desc);
     h.type = HackType::Float;
     h.value = def;
+    h.def = def;
     h.min = min;
     h.max = max;
     return this->insert(std::move(h));

@@ -2,8 +2,8 @@
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/HardStreak.hpp>
-#include <Geode/modify/PauseLayer.hpp>
-#include "core/Hacks.hpp"
+#include <Geode/modify/UILayer.hpp>
+#include "Hacks.hpp"
 
 using namespace geode::prelude;
 
@@ -33,10 +33,11 @@ class $modify(NovaHardStreak, HardStreak) {
     }
 };
 
-// Hide Pause Menu
-class $modify(NovaPauseLayer, PauseLayer) {
-    void customSetup() {
-        PauseLayer::customSetup();
-        if (nova::on("hide-pause-menu")) this->setVisible(false);
+// Hide Pause Button
+class $modify(NovaUILayer, UILayer) {
+    bool init(GJBaseGameLayer* layer) {
+        if (!UILayer::init(layer)) return false;
+        if (nova::on("hide-pause-button") && m_pauseBtn) m_pauseBtn->setVisible(false);
+        return true;
     }
 };

@@ -5,9 +5,9 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
 project(NovaMenu VERSION 0.1.0)
 
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
+file(GLOB SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
-target_include_directories(${PROJECT_NAME} PRIVATE src)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 if (NOT DEFINED ENV{GEODE_SDK})
     message(FATAL_ERROR "Chybi promenna GEODE_SDK - nainstaluj Geode SDK (geode sdk install)")

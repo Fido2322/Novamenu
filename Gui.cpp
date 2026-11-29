@@ -1,5 +1,5 @@
 #include "Gui.hpp"
-#include "core/Hacks.hpp"
+#include "Hacks.hpp"
 
 #include <Geode/Geode.hpp>
 #include <imgui-cocos.hpp>
@@ -143,7 +143,7 @@ void drawHack(Hack& hack) {
             hacks.setValue(hack, v);
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            hacks.setValue(hack, 1.f);
+            hacks.setValue(hack, hack.def);
         }
     }
     drawHackContext(hack);
@@ -155,7 +155,11 @@ void drawHack(Hack& hack) {
 void beginWindow(char const* title, int index) {
     auto cond = g_resetLayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
     float w = WINDOW_WIDTH * g_settings.scale;
-    ImGui::SetNextWindowPos(ImVec2(10.f + index * (w + 8.f), 10.f), cond);
+    // okna vedle sebe, pri nedostatku mista se zalomi na dalsi radek
+    int perRow = std::max(1, static_cast<int>((ImGui::GetIO().DisplaySize.x - 10.f) / (w + 8.f)));
+    float x = 10.f + (index % perRow) * (w + 8.f);
+    float y = 10.f + (index / perRow) * 420.f * g_settings.scale;
+    ImGui::SetNextWindowPos(ImVec2(x, y), cond);
     ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, FLT_MAX));
     ImGui::Begin(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
 }
@@ -191,6 +195,17 @@ void drawMenuWindow() {
 
     if (ImGui::Button("Reset rozlozeni", ImVec2(-1.f, 0.f))) {
         g_resetLayout = true;
+    }
+
+    // Utility - jen kdyz bezi level
+    if (auto pl = PlayLayer::get()) {
+        ImGui::Separator();
+        if (ImGui::Button("Restart Level", ImVec2(-1.f, 0.f))) {
+            pl->resetLevel();
+        }
+        if (ImGui::Button(pl->m_isPracticeMode ? "Normal Mode" : "Practice Mode", ImVec2(-1.f, 0.f))) {
+            pl->togglePracticeMode(!pl->m_isPracticeMode);
+        }
     }
 
     auto& hacks = Hacks::get();

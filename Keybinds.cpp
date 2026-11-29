@@ -1,6 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
-#include "gui/Gui.hpp"
+#include "Gui.hpp"
 
 using namespace geode::prelude;
 

@@ -19,6 +19,7 @@ struct Hack {
     float value = 0.f;
     float min = 0.f;
     float max = 1.f;
+    float def = 0.f;    // vychozi hodnota (dvojklik na slider)
     bool cheat = false; // zapnuti aktivuje Auto Safe Mode
     int key = 0;        // cocos2d::enumKeyCodes, 0 = bez klavesy
 };

@@ -15,8 +15,8 @@ Nahraj projekt do GitHub repa, workflow `Build Nova Menu` vytvori `.geode` v Art
 - Dvojklik na slider Speed = reset na 1.0.
 
 ## Struktura
-- `src/core/Registry.cpp` - definice vsech hacku (pridani noveho = 1 radek)
-- `src/core/Hacks.*` - registr, ukladani, Safe Mode logika
-- `src/core/Keybinds.cpp` - hook klavesnice (menu + keybindy)
-- `src/gui/Gui.cpp` - ImGui okna a tema
-- `src/hacks/*.cpp` - hooky podle trid GD (PlayLayer, PlayerObject, ...)
+- `Registry.cpp` - definice vsech hacku (pridani noveho = 1 radek)
+- `Hacks.*` - registr, ukladani, Safe Mode logika
+- `Keybinds.cpp` - hook klavesnice (menu + keybindy)
+- `Gui.cpp` - ImGui okna a tema
+- `PlayLayer.cpp, PlayerObject.cpp, ...` - hooky podle trid GD (PlayLayer, PlayerObject, ...)

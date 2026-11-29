@@ -1,6 +1,6 @@
 #include <Geode/Geode.hpp>
-#include "core/Hacks.hpp"
-#include "gui/Gui.hpp"
+#include "Hacks.hpp"
+#include "Gui.hpp"
 
 using namespace geode::prelude;
 

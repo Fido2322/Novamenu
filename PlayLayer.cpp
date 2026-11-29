@@ -1,33 +1,108 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-#include "core/Hacks.hpp"
+#include <ctime>
+#include "Hacks.hpp"
 #include "SafeMode.hpp"
+#include "Stats.hpp"
 
 using namespace geode::prelude;
+
+namespace {
+
+std::string clockString() {
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    return fmt::format("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+} // namespace
 
 class $modify(NovaPlayLayer, PlayLayer) {
     struct Fields {
         bool hitboxesForced = false;
         bool playerHidden = false;
+        CCLabelBMFont* status = nullptr;
+        CCLabelBMFont* cheatDot = nullptr;
+        int clickTimer = 0;
+        bool clickDown = false;
+        float fps = 60.f;
     };
 
-    // Noclip + Safe Mode
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+
+        auto& s = nova::stats();
+        if (s.sessionStart == 0.0) s.sessionStart = nova::nowSeconds();
+
+        // Force Platformer
+        if (nova::on("force-platformer")) {
+            m_isPlatformer = true;
+            if (m_player1) m_player1->togglePlatformerMode(true);
+            if (m_player2) m_player2->togglePlatformerMode(true);
+        }
+
+        // Status labely
+        auto win = CCDirector::get()->getWinSize();
+        auto f = m_fields.self();
+        f->status = CCLabelBMFont::create("", "bigFont.fnt");
+        f->status->setAnchorPoint({0.f, 1.f});
+        f->status->setPosition({5.f, win.height - 5.f});
+        f->status->setID("status"_spr);
+        this->addChild(f->status, 1000);
+
+        f->cheatDot = CCLabelBMFont::create(".", "bigFont.fnt");
+        f->cheatDot->setAnchorPoint({1.f, 0.f});
+        f->cheatDot->setPosition({win.width - 4.f, 0.f});
+        f->cheatDot->setID("cheat-indicator"_spr);
+        this->addChild(f->cheatDot, 1000);
+        return true;
+    }
+
+    // Noclip + Safe Mode + Best Run
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         // anticheat spike musi projit, jinak hra beh oznaci jako podezrely
-        if (nova::on("noclip") && object != m_anticheatSpike) return;
+        if (nova::on("noclip") && object != m_anticheatSpike) {
+            nova::stats().deadThisFrame = true;
+            return;
+        }
+        if (object != m_anticheatSpike && player && !player->m_isDead) {
+            nova::stats().recordRun(this->getCurrentPercent());
+        }
         nova::SafeModeGuard guard(this);
         PlayLayer::destroyPlayer(player, object);
     }
 
     // Safe Mode
     void levelComplete() {
+        nova::stats().recordRun(100.f);
         nova::SafeModeGuard guard(this);
         PlayLayer::levelComplete();
     }
 
-    // Instant Complete
+    // No New Best Popup
+    void showNewBest(bool newReward, int orbs, int diamonds, bool demonKey, bool noRetry, bool noTitle) {
+        if (nova::on("no-new-best")) return;
+        PlayLayer::showNewBest(newReward, orbs, diamonds, demonKey, noRetry, noTitle);
+    }
+
+    // No Circle Effect
+    void spawnCircle() {
+        if (nova::on("no-circle-effect")) return;
+        PlayLayer::spawnCircle();
+    }
+
+    // Instant Complete + reset statistik
     void resetLevel() {
         PlayLayer::resetLevel();
+        auto& s = nova::stats();
+        s.resetAttempt();
+        s.runStart = this->getCurrentPercent();
+
         if (!nova::on("instant-complete")) return;
         Ref<PlayLayer> self = this;
         queueInMainThread([self] {
@@ -37,11 +112,21 @@ class $modify(NovaPlayLayer, PlayLayer) {
         });
     }
 
-    // Show Hitboxes + Hide Player
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         auto f = m_fields.self();
+        auto& s = nova::stats();
 
+        // Noclip statistiky
+        s.frames++;
+        if (s.deadThisFrame) {
+            s.deadFrames++;
+            if (!s.wasDead) s.noclipDeaths++;
+        }
+        s.wasDead = s.deadThisFrame;
+        s.deadThisFrame = false;
+
+        // Show Hitboxes
         if (nova::on("show-hitboxes")) {
             f->hitboxesForced = true;
             this->updateDebugDraw();
@@ -54,11 +139,84 @@ class $modify(NovaPlayLayer, PlayLayer) {
             }
         }
 
+        // Hide Player
         bool hide = nova::on("hide-player");
         if (hide || f->playerHidden) {
             if (m_player1) m_player1->setVisible(!hide);
             if (m_player2 && m_gameState.m_isDualMode) m_player2->setVisible(!hide);
             f->playerHidden = hide;
         }
+
+        // Auto Clicker
+        if (nova::on("auto-clicker") && !m_isPaused) {
+            int interval = std::max(1, static_cast<int>(nova::value("auto-clicker-interval", 5.f)));
+            if (++f->clickTimer >= interval) {
+                f->clickTimer = 0;
+                f->clickDown = !f->clickDown;
+                this->handleButton(f->clickDown, 1, true);
+            }
+        }
+        else if (f->clickDown) {
+            f->clickDown = false;
+            this->handleButton(false, 1, true);
+        }
+
+        this->updateStatus();
+    }
+
+    void updateStatus() {
+        auto f = m_fields.self();
+        if (!f->status) return;
+        auto& s = nova::stats();
+
+        float realDt = CCDirector::get()->getDeltaTime();
+        if (realDt > 0.f) f->fps = f->fps * 0.9f + (1.f / realDt) * 0.1f;
+
+        double now = nova::nowSeconds();
+        while (!s.clicks.empty() && now - s.clicks.front() > 1.0) s.clicks.pop_front();
+
+        bool hidden = nova::on("hide-status");
+        float scale = nova::value("status-scale", 0.4f);
+        auto opacity = static_cast<GLubyte>(nova::value("status-opacity", 0.8f) * 255.f);
+
+        std::string text;
+        auto line = [&](std::string const& l) { text += l; text += '\n'; };
+
+        if (nova::on("status-testmode") && m_isTestMode) line("Testmode");
+        if (nova::on("status-fps")) line(fmt::format("FPS: {}", static_cast<int>(f->fps + 0.5f)));
+        if (nova::on("status-cps")) line(fmt::format("CPS: {}", s.clicks.size()));
+        if (nova::on("status-noclip-acc")) {
+            float acc = s.frames ? 100.f * (s.frames - s.deadFrames) / s.frames : 100.f;
+            line(fmt::format("Accuracy: {:.2f}%", acc));
+        }
+        if (nova::on("status-noclip-deaths")) line(fmt::format("Deaths: {}", s.noclipDeaths));
+        if (nova::on("status-attempts")) line(fmt::format("Attempt {}", m_attempts));
+        if (nova::on("status-jumps")) line(fmt::format("Jumps: {}", s.jumps));
+        if (nova::on("status-percent")) line(fmt::format("{:.2f}%", this->getCurrentPercent()));
+        if (nova::on("status-level-time")) line(fmt::format("Time: {:.2f}s", m_gameState.m_levelTime));
+        if (nova::on("status-session")) {
+            int sec = static_cast<int>(now - s.sessionStart);
+            line(fmt::format("Session: {}:{:02}:{:02}", sec / 3600, (sec / 60) % 60, sec % 60));
+        }
+        if (nova::on("status-clock")) line(clockString());
+        if (nova::on("status-frames")) line(fmt::format("Frame: {}", s.frames));
+        if (nova::on("status-best-run")) line(fmt::format("Best Run: {:.0f}-{:.0f}%", s.bestFrom, s.bestTo));
+        if (m_player1) {
+            if (nova::on("status-position")) {
+                auto p = m_player1->getPosition();
+                line(fmt::format("X: {:.1f} Y: {:.1f}", p.x, p.y));
+            }
+            if (nova::on("status-velocity")) line(fmt::format("Y Vel: {:.2f}", m_player1->m_yVelocity));
+            if (nova::on("status-dead")) line(fmt::format("Dead: {}", m_player1->m_isDead ? "yes" : "no"));
+        }
+
+        f->status->setString(text.c_str());
+        f->status->setScale(scale);
+        f->status->setOpacity(opacity);
+        f->status->setVisible(!hidden && !text.empty());
+
+        bool cheats = nova::Hacks::get().safeModeActive();
+        f->cheatDot->setColor(cheats ? ccColor3B{255, 60, 60} : ccColor3B{60, 255, 60});
+        f->cheatDot->setVisible(!hidden && nova::on("status-cheat-indicator"));
     }
 };

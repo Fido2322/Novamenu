@@ -1,6 +1,6 @@
 #pragma once
 #include <Geode/Geode.hpp>
-#include "core/Hacks.hpp"
+#include "Hacks.hpp"
 
 namespace nova {
 
