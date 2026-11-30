@@ -2,6 +2,7 @@
 #include <Geode/modify/PlayerObject.hpp>
 #include "Hacks.hpp"
 #include "Stats.hpp"
+#include "Extrapolation.hpp"
 
 using namespace geode::prelude;
 
@@ -12,8 +13,10 @@ class $modify(NovaPlayerObject, PlayerObject) {
         // Freeze Player
         if (inLevel && nova::on("freeze-player")) return;
 
+        CCPoint before = this->getPosition();
         PlayerObject::update(dt);
         if (!inLevel) return;
+        nova::extra::playerStep(this, before);
 
         // Jump Hack - hrac je porad "na zemi", takze muze skocit i ve vzduchu
         if (nova::on("jump-hack")) m_isOnGround = true;

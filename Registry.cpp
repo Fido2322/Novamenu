@@ -84,6 +84,7 @@ void registerHacks() {
     // ---- Display / Universal ----
     h.addToggle("fps-bypass", "FPS Bypass", "Display", "Vlastni limit FPS.");
     h.addFloat("fps-value", "FPS", "Display", "Cilove FPS.", 240.f, 30.f, 1000.f);
+    h.addToggle("frame-extrapolation", "Frame Extrapolation", "Display", "Plynulejsi obraz pri FPS nad 240 (jen vizualni).");
     h.addToggle("no-transition", "No Transition", "Display", "Okamzite prepinani obrazovek.");
 
     // ---- Cheat Safety ----

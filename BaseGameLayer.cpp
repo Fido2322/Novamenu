@@ -2,12 +2,24 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include "Hacks.hpp"
 #include "Stats.hpp"
+#include "Extrapolation.hpp"
 
 using namespace geode::prelude;
 
 class $modify(NovaBaseGameLayer, GJBaseGameLayer) {
     bool isPlayLayer() {
         return static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
+    }
+
+    // Frame Extrapolation: pred fyzikou vratit skutecne polohy, po ni posunout vykresleni
+    void update(float dt) {
+        bool pl = this->isPlayLayer();
+        if (pl) {
+            nova::extra::restore(this);
+            nova::extra::beginFrame(this);
+        }
+        GJBaseGameLayer::update(dt);
+        if (pl) nova::extra::apply(this);
     }
 
     // Show Hitboxes: v PlayLayer docasne zapne debug draw i mimo practice
