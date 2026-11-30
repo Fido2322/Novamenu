@@ -1,0 +1,1709 @@
+#include <Geode/Geode.hpp>
+#include <Geode/modify/CCTransitionFade.hpp>
+#include "Hacks.hpp"
+
+using namespace geode::prelude;
+
+// No Transition - okamzite prepinani obrazovek
+class $modify(NovaTransitionFade, CCTransitionFade) {
+    static CCTransitionFade* create(float duration, CCScene* scene) {
+        return CCTransitionFade::create(nova::on("no-transition") ? 0.f : duration, scene);
+    }
+};
+
+name: Build Nova Menu
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+
+jobs:
+  build:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the mod
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          sdk: latest
+          combine: true
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    needs: ['build']
+    steps:
+      - uses: geode-sdk/build-geode-mod/combine@main
+        id: build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NovaMenu
+          path: ${{ steps.build.outputs.build-output }}
+
+build/
+.vscode/
+.cache/
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
+#include "Hacks.hpp"
+#include "Stats.hpp"
+#include "Extrapolation.hpp"
+#include "Hitboxes.hpp"
+
+using namespace geode::prelude;
+
+class $modify(NovaBaseGameLayer, GJBaseGameLayer) {
+    bool isPlayLayer() {
+        return static_cast<GJBaseGameLayer*>(PlayLayer::get()) == this;
+    }
+
+    // Frame Extrapolation: pred fyzikou vratit skutecne polohy, po ni posunout vykresleni
+    void update(float dt) {
+        bool pl = this->isPlayLayer();
+        if (pl) {
+            nova::extra::restore(this);
+            nova::extra::beginFrame(this);
+        }
+        GJBaseGameLayer::update(dt);
+        if (pl) nova::extra::apply(this);
+    }
+
+    // Show Hitboxes: v PlayLayer docasne zapne debug draw i mimo practice
+    void updateDebugDraw() {
+        if (!nova::wantHitboxes(this) || !this->isPlayLayer()) {
+            return GJBaseGameLayer::updateDebugDraw();
+        }
+        bool old = m_isDebugDrawEnabled;
+        m_isDebugDrawEnabled = true;
+        GJBaseGameLayer::updateDebugDraw();
+        m_isDebugDrawEnabled = old;
+        if (m_debugDrawNode) m_debugDrawNode->setVisible(true);
+    }
+
+    // No Pulse - objekty nepulzuji do hudby: vizualizer dostane "ticho"
+    void updateAudioVisualizer() {
+        auto engine = FMODAudioEngine::get();
+        if (!nova::on("no-pulse") || !engine || !this->isPlayLayer()) {
+            return GJBaseGameLayer::updateAudioVisualizer();
+        }
+        float p1 = engine->m_pulse1, p2 = engine->m_pulse2, p3 = engine->m_pulse3;
+        engine->m_pulse1 = engine->m_pulse2 = engine->m_pulse3 = 0.f;
+        GJBaseGameLayer::updateAudioVisualizer();
+        engine->m_pulse1 = p1;
+        engine->m_pulse2 = p2;
+        engine->m_pulse3 = p3;
+    }
+
+    // No Shake
+    void shakeCamera(float duration, float strength, float interval) {
+        if (nova::on("no-shake")) return;
+        // No End Shake - otresy pri dokonceni levelu
+        if (nova::on("no-end-shake") && this->isPlayLayer() && m_levelEndAnimationStarted) return;
+        GJBaseGameLayer::shakeCamera(duration, strength, interval);
+    }
+
+    // No Camera Zoom (zoom triggery se ignoruji)
+    void updateZoom(float zoom, float duration, int easing, float rate, int uniqueID, int controlID) {
+        if (nova::on("no-camera-zoom") && this->isPlayLayer()) return;
+        GJBaseGameLayer::updateZoom(zoom, duration, easing, rate, uniqueID, controlID);
+    }
+
+    // No Mirror
+    void toggleFlipped(bool flip, bool noEffects) {
+        if (nova::on("no-mirror") && this->isPlayLayer()) return;
+        GJBaseGameLayer::toggleFlipped(flip, noEffects);
+    }
+
+    // CPS pocitadlo
+    void handleButton(bool down, int button, bool isPlayer1) {
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+        if (down && this->isPlayLayer()) {
+            nova::stats().clicks.push_back(nova::nowSeconds());
+        }
+    }
+};
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/GameManager.hpp>
+#include <Geode/modify/GameStatsManager.hpp>
+#include <Geode/modify/CCTextInputNode.hpp>
+#include "Hacks.hpp"
+
+using namespace geode::prelude;
+
+// Unlock Icons
+class $modify(NovaGameManager, GameManager) {
+    bool isIconUnlocked(int id, IconType type) {
+        if (nova::on("unlock-icons")) return true;
+        return GameManager::isIconUnlocked(id, type);
+    }
+
+    bool isColorUnlocked(int id, UnlockType type) {
+        if (nova::on("unlock-icons")) return true;
+        return GameManager::isColorUnlocked(id, type);
+    }
+};
+
+// Unlock Shop Items
+class $modify(NovaGameStatsManager, GameStatsManager) {
+    bool isItemUnlocked(UnlockType type, int id) {
+        if (nova::on("unlock-items")) return true;
+        return GameStatsManager::isItemUnlocked(type, id);
+    }
+};
+
+// Text Length + Character Filter
+class $modify(NovaTextInputNode, CCTextInputNode) {
+    void updateLabel(std::string text) {
+        if (nova::on("text-length")) m_maxLabelLength = 9999;
+        if (nova::on("char-filter")) {
+            static std::string const all = [] {
+                std::string s;
+                for (char c = 32; c < 127; ++c) s += c;
+                return s;
+            }();
+            m_allowedChars = all;
+        }
+        CCTextInputNode::updateLabel(text);
+    }
+};
+
+cmake_minimum_required(VERSION 3.21)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+
+project(NovaMenu VERSION 0.1.0)
+
+file(GLOB SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+add_library(${PROJECT_NAME} SHARED ${SOURCES})
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+if (NOT DEFINED ENV{GEODE_SDK})
+    message(FATAL_ERROR "Chybi promenna GEODE_SDK - nainstaluj Geode SDK (geode sdk install)")
+endif()
+
+add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
+
+# ImGui pro cocos2d (mod menu se kresli az nad ostatnimi mody -> HOOK_EARLY OFF)
+set(IMGUI_HOOK_EARLY OFF CACHE BOOL "" FORCE)
+CPMAddPackage("gh:matcool/gd-imgui-cocos#934958c68b1f050a8976d893584fa71368c1df1f")
+target_link_libraries(${PROJECT_NAME} imgui-cocos)
+
+setup_geode_mod(${PROJECT_NAME})
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/CCParticleSystemQuad.hpp>
+#include <Geode/modify/GameObject.hpp>
+#include <Geode/modify/HardStreak.hpp>
+#include <Geode/modify/UILayer.hpp>
+#include "Hacks.hpp"
+
+using namespace geode::prelude;
+
+// No Particles (jen uvnitr levelu, menu zustanou beze zmeny)
+class $modify(NovaParticleSystemQuad, CCParticleSystemQuad) {
+    void draw() {
+        if (nova::on("no-particles") && PlayLayer::get()) return;
+        CCParticleSystemQuad::draw();
+    }
+};
+
+// No Glow - glow se pridava pri vytvareni objektu, proto az po znovunacteni levelu
+class $modify(NovaGameObject, GameObject) {
+    void addGlow(std::string frame) {
+        if (nova::on("no-glow")) return;
+        GameObject::addGlow(frame);
+    }
+};
+
+// Solid Wave Trail - normalni blending misto aditivniho
+class $modify(NovaHardStreak, HardStreak) {
+    void updateStroke(float dt) {
+        // No Wave Pulse / Wave Pulse Size - sirka wave stopy podle hudby
+        if (nova::on("no-wave-pulse")) m_pulseSize = 1.f;
+        if (nova::on("wave-pulse-size")) m_pulseSize *= nova::value("wave-pulse-size-value", 1.f);
+        HardStreak::updateStroke(dt);
+        if (nova::on("solid-wave-trail")) {
+            this->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
+        }
+    }
+};
+
+// Hide Pause Button
+class $modify(NovaUILayer, UILayer) {
+    bool init(GJBaseGameLayer* layer) {
+        if (!UILayer::init(layer)) return false;
+        if (nova::on("hide-pause-button") && m_pauseBtn) m_pauseBtn->setVisible(false);
+        return true;
+    }
+};
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/LevelInfoLayer.hpp>
+#include <Geode/modify/EditLevelLayer.hpp>
+#include <Geode/modify/EditorUI.hpp>
+#include "Hacks.hpp"
+
+using namespace geode::prelude;
+
+// Copy Hack - kazdy level jde zkopirovat
+class $modify(NovaLevelInfoLayer, LevelInfoLayer) {
+    bool init(GJGameLevel* level, bool challenge) {
+        if (nova::on("copy-hack") && level) level->m_password = 1;
+        return LevelInfoLayer::init(level, challenge);
+    }
+};
+
+// Verify Hack - level se tvari jako overeny (upload bez verifikace)
+class $modify(NovaEditLevelLayer, EditLevelLayer) {
+    bool init(GJGameLevel* level) {
+        if (nova::on("verify-hack") && level) {
+            level->m_isVerified = 1;
+            level->m_isVerifiedRaw = true;
+        }
+        return EditLevelLayer::init(level);
+    }
+};
+
+// Free Scroll - editor bez omezeni posunu kamery
+class $modify(NovaEditorUI, EditorUI) {
+    void constrainGameLayerPosition(float x, float y) {
+        if (nova::on("free-scroll")) return;
+        EditorUI::constrainGameLayerPosition(x, y);
+    }
+};
+
+#pragma once
+#include <Geode/Geode.hpp>
+
+// Frame Extrapolation - jen vizualni posun hrace a kamery mezi fyzikalnimi kroky.
+// Fyzika a kolize pracuji porad se skutecnou polohou.
+namespace nova::extra {
+
+void restore(GJBaseGameLayer* layer);    // zacatek snimku: vratit skutecne polohy
+void beginFrame(GJBaseGameLayer* layer); // zapamatovat polohu kamery pred fyzikou
+void playerStep(PlayerObject* player, cocos2d::CCPoint before); // volano po kazdem fyzikalnim kroku
+void apply(GJBaseGameLayer* layer);      // konec snimku: posunout hrace a kameru dopredu
+
+} // namespace nova::extra
+
+#include "Extrapolation.hpp"
+#include "Hacks.hpp"
+#include <algorithm>
+
+using namespace geode::prelude;
+
+namespace nova::extra {
+
+namespace {
+
+// Delka fyzikalniho kroku - GD 2.2 pocita fyziku 240x za sekundu (vychozi TPS)
+constexpr double STEP = 1.0 / 240.0;
+// Vetsi posun za krok = teleport/portal, ten neextrapolujeme
+constexpr float MAX_PLAYER_STEP = 60.f;
+constexpr float MAX_CAMERA_STEP = 200.f;
+
+struct PlayerTrack {
+    CCPoint prev;
+    CCPoint cur;
+    CCPoint real;
+    bool valid = false;
+    bool shifted = false;
+};
+
+struct State {
+    GJBaseGameLayer* layer = nullptr;
+    PlayerTrack p1;
+    PlayerTrack p2;
+    CCPoint cameraStart;
+    CCPoint cameraReal;
+    bool cameraShifted = false;
+    int steps = 0;
+};
+
+State g;
+
+bool active(GJBaseGameLayer* layer) {
+    return nova::on("frame-extrapolation") && layer
+        && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == layer;
+}
+
+void shiftPlayer(PlayerObject* p, PlayerTrack& t, float frac) {
+    t.shifted = false;
+    if (!p || !t.valid || p->m_isDead) return;
+    CCPoint d = t.cur - t.prev;
+    if (d.getLength() > MAX_PLAYER_STEP) return;
+    t.real = p->getPosition();
+    // CCSprite::setPosition = jen vykresleni, PlayerObject si fyzikalni polohu drzi zvlast
+    p->CCSprite::setPosition(t.real + d * frac);
+    t.shifted = true;
+}
+
+} // namespace
+
+void restore(GJBaseGameLayer* layer) {
+    if (g.layer != layer) return;
+    if (g.p1.shifted && layer->m_player1) layer->m_player1->CCSprite::setPosition(g.p1.real);
+    if (g.p2.shifted && layer->m_player2) layer->m_player2->CCSprite::setPosition(g.p2.real);
+    if (g.cameraShifted && layer->m_objectLayer) layer->m_objectLayer->setPosition(g.cameraReal);
+    g.p1.shifted = g.p2.shifted = g.cameraShifted = false;
+}
+
+void beginFrame(GJBaseGameLayer* layer) {
+    if (g.layer != layer) {
+        g = State{};
+        g.layer = layer;
+    }
+    g.steps = 0;
+    g.p1.valid = g.p2.valid = false;
+    if (layer->m_objectLayer) g.cameraStart = layer->m_objectLayer->getPosition();
+}
+
+void playerStep(PlayerObject* player, CCPoint before) {
+    auto layer = g.layer;
+    if (!layer || !active(layer)) return;
+    PlayerTrack* t = nullptr;
+    if (player == layer->m_player1) {
+        t = &g.p1;
+        g.steps++;
+    }
+    else if (player == layer->m_player2) {
+        t = &g.p2;
+    }
+    if (!t) return;
+    t->prev = before;
+    t->cur = player->getPosition();
+    t->valid = true;
+}
+
+void apply(GJBaseGameLayer* layer) {
+    if (!active(layer) || g.layer != layer || g.steps == 0) return;
+    if (auto pl = PlayLayer::get(); pl && pl->m_isPaused) return;
+
+    // zlomek kroku, ktery uz uplynul, ale fyzika ho jeste nespocitala
+    float frac = static_cast<float>(std::clamp(layer->m_extraDelta / STEP, 0.0, 1.0));
+    if (frac <= 0.f) return;
+
+    shiftPlayer(layer->m_player1, g.p1, frac);
+    if (layer->m_gameState.m_isDualMode) shiftPlayer(layer->m_player2, g.p2, frac);
+
+    if (layer->m_objectLayer) {
+        CCPoint now = layer->m_objectLayer->getPosition();
+        CCPoint perStep = (now - g.cameraStart) / static_cast<float>(g.steps);
+        if (perStep.getLength() <= MAX_CAMERA_STEP) {
+            g.cameraReal = now;
+            layer->m_objectLayer->setPosition(now + perStep * frac);
+            g.cameraShifted = true;
+        }
+    }
+}
+
+} // namespace nova::extra
+
+#include "Gui.hpp"
+#include "Hacks.hpp"
+#include "Stats.hpp"
+
+#include <Geode/Geode.hpp>
+#include <imgui-cocos.hpp>
+#include <algorithm>
+#include <cctype>
+
+using namespace geode::prelude;
+
+namespace nova::gui {
+
+namespace {
+
+constexpr float WINDOW_WIDTH = 215.f;
+
+struct Settings {
+    int menuKey = static_cast<int>(enumKeyCodes::KEY_Tab);
+    float accent[3] = {0.25f, 0.55f, 0.95f}; // vlastni modry akcent
+    float scale = 1.f;
+};
+
+Settings g_settings;
+Hack* g_listening = nullptr;   // hack, kteremu se prave nastavuje klavesa
+bool g_listeningMenuKey = false;
+char g_search[64] = {};
+bool g_resetLayout = false;
+
+void loadSettings() {
+    auto mod = Mod::get();
+    g_settings.menuKey = mod->getSavedValue<int>("ui.menu-key", g_settings.menuKey);
+    g_settings.accent[0] = mod->getSavedValue<float>("ui.accent-r", g_settings.accent[0]);
+    g_settings.accent[1] = mod->getSavedValue<float>("ui.accent-g", g_settings.accent[1]);
+    g_settings.accent[2] = mod->getSavedValue<float>("ui.accent-b", g_settings.accent[2]);
+    g_settings.scale = mod->getSavedValue<float>("ui.scale", g_settings.scale);
+}
+
+void saveSettings() {
+    auto mod = Mod::get();
+    mod->setSavedValue<int>("ui.menu-key", g_settings.menuKey);
+    mod->setSavedValue<float>("ui.accent-r", g_settings.accent[0]);
+    mod->setSavedValue<float>("ui.accent-g", g_settings.accent[1]);
+    mod->setSavedValue<float>("ui.accent-b", g_settings.accent[2]);
+    mod->setSavedValue<float>("ui.scale", g_settings.scale);
+}
+
+std::string keyName(int key) {
+    if (key == 0) return "-";
+    auto name = CCKeyboardDispatcher::get()->keyToString(static_cast<enumKeyCodes>(key));
+    return name ? name : fmt::format("#{}", key);
+}
+
+ImVec4 accent(float mul = 1.f, float alpha = 1.f) {
+    return ImVec4(
+        std::min(g_settings.accent[0] * mul, 1.f),
+        std::min(g_settings.accent[1] * mul, 1.f),
+        std::min(g_settings.accent[2] * mul, 1.f),
+        alpha
+    );
+}
+
+void applyTheme() {
+    auto& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    style.WindowRounding = 6.f;
+    style.FrameRounding = 4.f;
+    style.GrabRounding = 4.f;
+    style.PopupRounding = 4.f;
+    style.WindowBorderSize = 0.f;
+    style.WindowPadding = ImVec2(8.f, 6.f);
+    style.ItemSpacing = ImVec2(6.f, 3.f);
+    style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+    style.ScaleAllSizes(g_settings.scale);
+
+    auto c = style.Colors;
+    c[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.10f, 0.12f, 0.96f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.11f, 0.12f, 0.14f, 0.98f);
+    c[ImGuiCol_Text] = ImVec4(0.92f, 0.93f, 0.95f, 1.f);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.57f, 0.62f, 1.f);
+    c[ImGuiCol_TitleBg] = accent(0.8f);
+    c[ImGuiCol_TitleBgActive] = accent();
+    c[ImGuiCol_TitleBgCollapsed] = accent(0.6f);
+    c[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.17f, 0.20f, 1.f);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.21f, 0.22f, 0.26f, 1.f);
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.25f, 0.26f, 0.30f, 1.f);
+    c[ImGuiCol_CheckMark] = accent(1.2f);
+    c[ImGuiCol_SliderGrab] = accent();
+    c[ImGuiCol_SliderGrabActive] = accent(1.2f);
+    c[ImGuiCol_Button] = ImVec4(0.16f, 0.17f, 0.20f, 1.f);
+    c[ImGuiCol_ButtonHovered] = accent(0.7f);
+    c[ImGuiCol_ButtonActive] = accent();
+    c[ImGuiCol_Header] = accent(0.6f, 0.6f);
+    c[ImGuiCol_HeaderHovered] = accent(0.7f, 0.8f);
+    c[ImGuiCol_HeaderActive] = accent();
+    c[ImGuiCol_Separator] = ImVec4(0.25f, 0.26f, 0.30f, 1.f);
+
+    ImGui::GetIO().FontGlobalScale = g_settings.scale;
+}
+
+bool matchesSearch(Hack const& hack) {
+    if (!g_search[0]) return true;
+    auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        return s;
+    };
+    return lower(hack.name).find(lower(g_search)) != std::string::npos;
+}
+
+void drawKeybindButton(Hack& hack) {
+    // ImGui v GD dostava jen leve tlacitko mysi, proto keybind pres tlacitko vpravo
+    std::string label = g_listening == &hack ? std::string("...") : keyName(hack.key);
+    float w = std::max(ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.f, 28.f * g_settings.scale);
+    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - w);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.f, 0.f, 0.f, 0.f));
+    ImGui::PushStyleColor(ImGuiCol_Text, hack.key ? accent(1.3f) : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+    if (ImGui::Button((label + "##kb-" + hack.id).c_str(), ImVec2(w, 0.f))) {
+        g_listening = &hack;
+    }
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Klik = nastavit klavesu\nEsc = zrusit, Backspace = smazat");
+    }
+}
+
+void drawHack(Hack& hack) {
+    auto& hacks = Hacks::get();
+    if (hack.type == HackType::Toggle) {
+        bool v = hack.enabled;
+        if (ImGui::Checkbox(hack.name.c_str(), &v)) {
+            hacks.setEnabled(hack, v);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("%s", hack.desc.c_str());
+        }
+        drawKeybindButton(hack);
+    }
+    else {
+        float v = hack.value;
+        ImGui::SetNextItemWidth(-1.f);
+        auto fmtStr = hack.name + ": %.2f";
+        if (ImGui::SliderFloat(("##" + hack.id).c_str(), &v, hack.min, hack.max, fmtStr.c_str())) {
+            hacks.setValue(hack, v);
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            hacks.setValue(hack, hack.def);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("%s\n(dvojklik = vychozi hodnota)", hack.desc.c_str());
+        }
+    }
+}
+
+void beginWindow(char const* title, int index) {
+    auto cond = g_resetLayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+    float w = WINDOW_WIDTH * g_settings.scale;
+    // okna vedle sebe, pri nedostatku mista se zalomi na dalsi radek
+    int perRow = std::max(1, static_cast<int>((ImGui::GetIO().DisplaySize.x - 10.f) / (w + 8.f)));
+    float x = 10.f + (index % perRow) * (w + 8.f);
+    float y = 10.f + (index / perRow) * 420.f * g_settings.scale;
+    ImGui::SetNextWindowPos(ImVec2(x, y), cond);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, FLT_MAX));
+    ImGui::Begin(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+}
+
+void drawMenuWindow() {
+    beginWindow("Nova Menu", 0);
+
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputTextWithHint("##search", "Hledat...", g_search, sizeof(g_search));
+
+    ImGui::Text("Menu klavesa:");
+    ImGui::SameLine();
+    auto label = g_listeningMenuKey ? std::string("...") : keyName(g_settings.menuKey);
+    if (ImGui::SmallButton((label + "##menukey").c_str())) {
+        g_listeningMenuKey = true;
+    }
+
+    if (ImGui::ColorEdit3("Akcent", g_settings.accent, ImGuiColorEditFlags_NoInputs)) {
+        applyTheme();
+        saveSettings();
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
+
+    ImGui::SetNextItemWidth(-1.f);
+    float scale = g_settings.scale;
+    if (ImGui::SliderFloat("##scale", &scale, 0.75f, 2.f, "Scale %.2fx")) {
+        g_settings.scale = scale;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        applyTheme();
+        saveSettings();
+    }
+
+    if (ImGui::Button("Reset rozlozeni", ImVec2(-1.f, 0.f))) {
+        g_resetLayout = true;
+    }
+
+    // Utility - jen kdyz bezi level
+    if (auto pl = PlayLayer::get()) {
+        ImGui::Separator();
+        if (ImGui::Button("Restart Level", ImVec2(-1.f, 0.f))) {
+            pl->resetLevel();
+        }
+        if (ImGui::Button(pl->m_isPracticeMode ? "Normal Mode" : "Practice Mode", ImVec2(-1.f, 0.f))) {
+            pl->togglePracticeMode(!pl->m_isPracticeMode);
+        }
+        if (ImGui::Button("Uncomplete Level", ImVec2(-1.f, 0.f)) && pl->m_level) {
+            GameStatsManager::get()->uncompleteLevel(pl->m_level);
+        }
+    }
+    if (ImGui::Button("Otevrit save slozku", ImVec2(-1.f, 0.f))) {
+        file::openFolder(dirs::getSaveDir());
+    }
+
+    auto& hacks = Hacks::get();
+    if (hacks.safeModeActive()) {
+        ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "Safe Mode aktivni");
+    }
+    ImGui::End();
+}
+
+void drawCategoryWindows() {
+    auto& hacks = Hacks::get();
+    int index = 1;
+    for (auto& category : hacks.categories()) {
+        beginWindow(category.c_str(), index++);
+        for (auto hack : hacks.inCategory(category)) {
+            if (!matchesSearch(*hack)) continue;
+            drawHack(*hack);
+        }
+        ImGui::End();
+    }
+}
+
+void drawListeningPopup() {
+    if (!g_listening && !g_listeningMenuKey) return;
+    auto& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::Begin("##listen", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::Text("Stiskni klavesu pro: %s", g_listening ? g_listening->name.c_str() : "otevreni menu");
+    ImGui::TextDisabled("Esc = zrusit, Backspace = smazat");
+    ImGui::End();
+}
+
+void draw() {
+    drawMenuWindow();
+    drawCategoryWindows();
+    drawListeningPopup();
+    g_resetLayout = false;
+}
+
+} // namespace
+
+void init() {
+    loadSettings();
+    ImGuiCocos::get()
+        .setup([] {
+            ImGui::GetIO().IniFilename = nullptr;
+            applyTheme();
+        })
+        .draw([] { draw(); });
+    ImGuiCocos::get().setVisible(false);
+}
+
+bool handleKey(int key) {
+    auto esc = static_cast<int>(enumKeyCodes::KEY_Escape);
+
+    // nastavovani klavesy
+    if (g_listening) {
+        if (key == static_cast<int>(enumKeyCodes::KEY_Backspace)) Hacks::get().setKey(*g_listening, 0);
+        else if (key != esc) Hacks::get().setKey(*g_listening, key);
+        g_listening = nullptr;
+        return true;
+    }
+    if (g_listeningMenuKey) {
+        if (key != esc) {
+            g_settings.menuKey = key;
+            saveSettings();
+        }
+        g_listeningMenuKey = false;
+        return true;
+    }
+
+    // otevreni / zavreni menu
+    if (key == g_settings.menuKey) {
+        ImGuiCocos::get().toggle();
+        return true;
+    }
+
+    // pri psani do vyhledavani keybindy nespoustet
+    if (ImGuiCocos::get().isVisible() && ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) {
+        return false;
+    }
+
+    // StartPos Switcher: Q = predchozi, E = dalsi
+    if (nova::on("startpos-switcher") && PlayLayer::get()) {
+        if (key == static_cast<int>(enumKeyCodes::KEY_Q)) { nova::switchStartPos(-1); return true; }
+        if (key == static_cast<int>(enumKeyCodes::KEY_E)) { nova::switchStartPos(1); return true; }
+    }
+
+    // keybindy hacku
+    bool consumed = false;
+    for (auto hack : Hacks::get().all()) {
+        if (hack->type == HackType::Toggle && hack->key == key) {
+            Hacks::get().setEnabled(*hack, !hack->enabled);
+            consumed = true;
+        }
+    }
+    return consumed;
+}
+
+} // namespace nova::gui
+
+#pragma once
+
+namespace nova::gui {
+
+void init();
+// vola se z hooku klavesnice; true = klavesa byla spotrebovana menu
+bool handleKey(int key);
+
+} // namespace nova::gui
+
+#include "Hacks.hpp"
+
+#include <Geode/Geode.hpp>
+#include <algorithm>
+
+using namespace geode::prelude;
+
+namespace nova {
+
+Hacks& Hacks::get() {
+    static Hacks instance;
+    return instance;
+}
+
+Hack& Hacks::insert(Hack hack) {
+    if (std::find(m_categories.begin(), m_categories.end(), hack.category) == m_categories.end()) {
+        m_categories.push_back(hack.category);
+    }
+    m_order.push_back(hack.id);
+    auto [it, _] = m_hacks.insert_or_assign(hack.id, std::move(hack));
+    this->load(it->second);
+    return it->second;
+}
+
+Hack& Hacks::addToggle(std::string id, std::string name, std::string category,
+                       std::string desc, bool cheat, bool def) {
+    Hack h;
+    h.id = std::move(id);
+    h.name = std::move(name);
+    h.category = std::move(category);
+    h.desc = std::move(desc);
+    h.type = HackType::Toggle;
+    h.enabled = def;
+    h.cheat = cheat;
+    return this->insert(std::move(h));
+}
+
+Hack& Hacks::addFloat(std::string id, std::string name, std::string category,
+                      std::string desc, float def, float min, float max) {
+    Hack h;
+    h.id = std::move(id);
+    h.name = std::move(name);
+    h.category = std::move(category);
+    h.desc = std::move(desc);
+    h.type = HackType::Float;
+    h.value = def;
+    h.def = def;
+    h.min = min;
+    h.max = max;
+    return this->insert(std::move(h));
+}
+
+void Hacks::load(Hack& hack) {
+    auto mod = Mod::get();
+    hack.enabled = mod->getSavedValue<bool>("h." + hack.id, hack.enabled);
+    hack.value = mod->getSavedValue<float>("v." + hack.id, hack.value);
+    hack.key = mod->getSavedValue<int>("k." + hack.id, hack.key);
+}
+
+Hack* Hacks::find(std::string_view id) {
+    auto it = m_hacks.find(id);
+    return it == m_hacks.end() ? nullptr : &it->second;
+}
+
+bool Hacks::on(std::string_view id) {
+    auto h = this->find(id);
+    return h && h->enabled;
+}
+
+float Hacks::value(std::string_view id, float fallback) {
+    auto h = this->find(id);
+    return h ? h->value : fallback;
+}
+
+void Hacks::setEnabled(Hack& hack, bool enabled) {
+    hack.enabled = enabled;
+    Mod::get()->setSavedValue<bool>("h." + hack.id, enabled);
+}
+
+void Hacks::setValue(Hack& hack, float value) {
+    hack.value = std::clamp(value, hack.min, hack.max);
+    Mod::get()->setSavedValue<float>("v." + hack.id, hack.value);
+}
+
+void Hacks::setKey(Hack& hack, int key) {
+    hack.key = key;
+    Mod::get()->setSavedValue<int>("k." + hack.id, key);
+}
+
+bool Hacks::cheatsActive() {
+    for (auto& [_, h] : m_hacks) {
+        if (h.cheat && h.enabled) return true;
+    }
+    return false;
+}
+
+bool Hacks::safeModeActive() {
+    return this->on("safe-mode") || (this->on("auto-safe-mode") && this->cheatsActive());
+}
+
+std::vector<Hack*> Hacks::inCategory(std::string_view category) {
+    std::vector<Hack*> out;
+    for (auto& id : m_order) {
+        auto h = this->find(id);
+        if (h && h->category == category) out.push_back(h);
+    }
+    return out;
+}
+
+std::vector<Hack*> Hacks::all() {
+    std::vector<Hack*> out;
+    for (auto& id : m_order) {
+        if (auto h = this->find(id)) out.push_back(h);
+    }
+    return out;
+}
+
+} // namespace nova
+
+#pragma once
+
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nova {
+
+enum class HackType { Toggle, Float };
+
+struct Hack {
+    std::string id;
+    std::string name;
+    std::string category;
+    std::string desc;
+    HackType type = HackType::Toggle;
+    bool enabled = false;
+    float value = 0.f;
+    float min = 0.f;
+    float max = 1.f;
+    float def = 0.f;    // vychozi hodnota (dvojklik na slider)
+    bool cheat = false; // zapnuti aktivuje Auto Safe Mode
+    int key = 0;        // cocos2d::enumKeyCodes, 0 = bez klavesy
+};
+
+class Hacks {
+public:
+    static Hacks& get();
+
+    Hack& addToggle(std::string id, std::string name, std::string category,
+                    std::string desc, bool cheat = false, bool def = false);
+    Hack& addFloat(std::string id, std::string name, std::string category,
+                   std::string desc, float def, float min, float max);
+
+    Hack* find(std::string_view id);
+    bool on(std::string_view id);
+    float value(std::string_view id, float fallback = 0.f);
+
+    void setEnabled(Hack& hack, bool enabled);
+    void setValue(Hack& hack, float value);
+    void setKey(Hack& hack, int key);
+
+    // true, pokud je zapnuty jakykoli "cheat" hack
+    bool cheatsActive();
+    // true, pokud se nema ukladat progres (Safe Mode nebo Auto Safe Mode + cheat)
+    bool safeModeActive();
+
+    std::vector<std::string> const& categories() const { return m_categories; }
+    std::vector<Hack*> inCategory(std::string_view category);
+    std::vector<Hack*> all();
+
+private:
+    Hack& insert(Hack hack);
+    void load(Hack& hack);
+
+    std::map<std::string, Hack, std::less<>> m_hacks;
+    std::vector<std::string> m_order;
+    std::vector<std::string> m_categories;
+};
+
+inline bool on(std::string_view id) { return Hacks::get().on(id); }
+inline float value(std::string_view id, float fallback = 0.f) { return Hacks::get().value(id, fallback); }
+
+void registerHacks();
+
+} // namespace nova
+
+#pragma once
+#include <Geode/Geode.hpp>
+#include "Hacks.hpp"
+
+namespace nova {
+
+// Show Hitboxes nebo Show Hitboxes on Death (jen kdyz je hrac mrtvy)
+inline bool wantHitboxes(GJBaseGameLayer* layer) {
+    if (nova::on("show-hitboxes")) return true;
+    return nova::on("hitboxes-on-death") && layer && layer->m_player1 && layer->m_player1->m_isDead;
+}
+
+} // namespace nova
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/CCKeyboardDispatcher.hpp>
+#include "Gui.hpp"
+
+using namespace geode::prelude;
+
+class $modify(NovaKeyboardDispatcher, CCKeyboardDispatcher) {
+    // nase obsluha bezi pred ImGui i pred hrou (kvuli nastavovani klaves)
+    static void onModify(auto& self) {
+        (void)self.setHookPriorityPre("cocos2d::CCKeyboardDispatcher::dispatchKeyboardMSG", Priority::First);
+    }
+
+    bool dispatchKeyboardMSG(enumKeyCodes key, bool down, bool repeat, double time) {
+        if (down && !repeat && nova::gui::handleKey(static_cast<int>(key))) {
+            return true;
+        }
+        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, down, repeat, time);
+    }
+};
+
+#include <Geode/Geode.hpp>
+#include "Hacks.hpp"
+#include "Gui.hpp"
+
+using namespace geode::prelude;
+
+$on_mod(Loaded) {
+    nova::registerHacks();
+    nova::gui::init();
+    log::info("Nova Menu nacten");
+}
+
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "pitr.novamenu",
+	"name": "Nova Menu",
+	"version": "v0.3.1",
+	"developer": "Pitr",
+	"description": "Vlastni mod menu - Level, Cosmetic, Status, Bypass, Creator, Speedhack, Display"
+}
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/PauseLayer.hpp>
+#include "Hacks.hpp"
+
+using namespace geode::prelude;
+
+namespace {
+// true = dalsi volani uz bylo potvrzene, pustit ho rovnou do hry
+bool g_confirmed = false;
+}
+
+// Potvrzovaci dialog pred akci v pause menu. Po "Ano" se zavola puvodni funkce
+// pres hook znovu, ten diky g_confirmed preskoci dialog.
+#define NOVA_CONFIRM(FN, HACK, TEXT)                                                   \
+    void FN(CCObject* sender) {                                                        \
+        if (!nova::on(HACK) || g_confirmed) {                                          \
+            PauseLayer::FN(sender);                                                    \
+            return;                                                                    \
+        }                                                                              \
+        Ref<PauseLayer> self = this;                                                   \
+        createQuickPopup("Nova Menu", TEXT, "Ne", "Ano", [self, sender](FLAlertLayer*, bool yes) { \
+            if (!yes) return;                                                          \
+            g_confirmed = true;                                                        \
+            self->PauseLayer::FN(sender);                                              \
+            g_confirmed = false;                                                       \
+        });                                                                            \
+    }
+
+class $modify(NovaPauseLayer, PauseLayer) {
+    // Level Edit: hra ukaze tlacitko Edit jen u vlastnich levelu, proto se level
+    // na chvili tvari jako vlastni (GJLevelType::Editor)
+    static GJGameLevel* editableLevel() {
+        if (!nova::on("level-edit")) return nullptr;
+        auto pl = PlayLayer::get();
+        if (!pl || !pl->m_level || pl->m_level->m_levelType == GJLevelType::Editor) return nullptr;
+        return pl->m_level;
+    }
+
+    // Hide Pause Menu + Level Edit
+    void customSetup() {
+        auto level = editableLevel();
+        auto old = level ? level->m_levelType : GJLevelType::Default;
+        if (level) level->m_levelType = GJLevelType::Editor;
+        PauseLayer::customSetup();
+        if (level) level->m_levelType = old;
+        if (nova::on("hide-pause-menu")) this->setVisible(false);
+    }
+
+    void onEdit(CCObject* sender) {
+        auto level = editableLevel();
+        auto old = level ? level->m_levelType : GJLevelType::Default;
+        if (level) level->m_levelType = GJLevelType::Editor;
+        PauseLayer::onEdit(sender);
+        if (level) level->m_levelType = old;
+    }
+
+    NOVA_CONFIRM(onQuit, "confirm-exit", "Opravdu odejit z levelu?")
+    NOVA_CONFIRM(onRestart, "confirm-reset", "Opravdu restartovat?")
+    NOVA_CONFIRM(onRestartFull, "confirm-full-reset", "Opravdu restartovat od zacatku?")
+    NOVA_CONFIRM(onPracticeMode, "confirm-practice", "Prepnout do Practice modu?")
+    NOVA_CONFIRM(onNormalMode, "confirm-normal", "Prepnout do Normal modu?")
+};
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/PlayerObject.hpp>
+#include "Hacks.hpp"
+#include "Stats.hpp"
+#include "Extrapolation.hpp"
+
+using namespace geode::prelude;
+
+class $modify(NovaPlayerObject, PlayerObject) {
+    void update(float dt) {
+        bool inLevel = PlayLayer::get() != nullptr;
+
+        // Freeze Player
+        if (inLevel && nova::on("freeze-player")) return;
+
+        CCPoint before = this->getPosition();
+        PlayerObject::update(dt);
+        if (!inLevel) return;
+        nova::extra::playerStep(this, before);
+
+        // Jump Hack - hrac je porad "na zemi", takze muze skocit i ve vzduchu
+        if (nova::on("jump-hack")) m_isOnGround = true;
+
+        // Trail
+        if (m_regularTrail) {
+            if (nova::on("no-trail")) m_regularTrail->setVisible(false);
+            else if (nova::on("trail-always-on")) m_regularTrail->setVisible(true);
+        }
+        if (m_waveTrail && nova::on("no-wave-trail")) m_waveTrail->setVisible(false);
+        if (m_dashFireSprite && nova::on("no-dash-fire")) m_dashFireSprite->setVisible(false);
+        if (m_robotFire && nova::on("no-robot-fire")) m_robotFire->setVisible(false);
+    }
+
+    // Jumps pocitadlo
+    void incrementJumps() {
+        PlayerObject::incrementJumps();
+        if (PlayLayer::get()) nova::stats().jumps++;
+    }
+
+    // No Ghost Trail
+    void toggleGhostEffect(GhostType type) {
+        if (nova::on("no-ghost-trail")) type = GhostType::Disabled;
+        PlayerObject::toggleGhostEffect(type);
+    }
+
+    // No Death Effect
+    void playDeathEffect() {
+        if (nova::on("no-death-effect")) return;
+        PlayerObject::playDeathEffect();
+    }
+
+    // No Respawn Flash
+    void playSpawnEffect() {
+        if (nova::on("no-respawn-flash")) return;
+        PlayerObject::playSpawnEffect();
+    }
+
+    // No Circle Effect
+    void spawnCircle() {
+        if (nova::on("no-circle-effect")) return;
+        PlayerObject::spawnCircle();
+    }
+
+    void spawnDualCircle() {
+        if (nova::on("no-circle-effect")) return;
+        PlayerObject::spawnDualCircle();
+    }
+
+    // No Spider Dash
+    void playSpiderDashEffect(CCPoint from, CCPoint to) {
+        if (nova::on("no-spider-dash")) return;
+        PlayerObject::playSpiderDashEffect(from, to);
+    }
+
+    // No Portal Circle
+    void spawnPortalCircle(ccColor3B color, float startRadius) {
+        if (nova::on("no-portal-circle")) return;
+        PlayerObject::spawnPortalCircle(color, startRadius);
+    }
+};
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <ctime>
+#include "Hacks.hpp"
+#include "SafeMode.hpp"
+#include "Stats.hpp"
+#include "Hitboxes.hpp"
+
+using namespace geode::prelude;
+
+namespace {
+
+// true = volani delayedResetLevel prislo z naseho Respawn Time, ne z hry
+bool g_ownRespawn = false;
+
+std::string clockString() {
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    return fmt::format("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+} // namespace
+
+class $modify(NovaPlayLayer, PlayLayer) {
+    struct Fields {
+        bool hitboxesForced = false;
+        bool playerHidden = false;
+        CCLabelBMFont* status = nullptr;
+        CCLabelBMFont* cheatDot = nullptr;
+        int clickTimer = 0;
+        bool clickDown = false;
+        float fps = 60.f;
+        std::vector<Ref<StartPosObject>> startPos;
+        int startPosIndex = -1; // -1 = zacatek levelu
+    };
+
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+
+        auto& s = nova::stats();
+        if (s.sessionStart == 0.0) s.sessionStart = nova::nowSeconds();
+
+        // Force Platformer
+        if (nova::on("force-platformer")) {
+            m_isPlatformer = true;
+            if (m_player1) m_player1->togglePlatformerMode(true);
+            if (m_player2) m_player2->togglePlatformerMode(true);
+        }
+
+        // Player on Top
+        if (nova::on("player-on-top")) {
+            for (auto p : {m_player1, m_player2}) {
+                if (p && p->getParent()) p->getParent()->reorderChild(p, 99999);
+            }
+        }
+
+        // StartPos Switcher - vychozi je start pos, ktery vybrala hra
+        for (size_t i = 0; i < m_fields->startPos.size(); ++i) {
+            if (m_fields->startPos[i].data() == m_startPosObject) m_fields->startPosIndex = static_cast<int>(i);
+        }
+
+        // Status labely
+        auto win = CCDirector::get()->getWinSize();
+        auto f = m_fields.self();
+        f->status = CCLabelBMFont::create("", "bigFont.fnt");
+        f->status->setAnchorPoint({0.f, 1.f});
+        f->status->setPosition({5.f, win.height - 5.f});
+        f->status->setID("status"_spr);
+        this->addChild(f->status, 1000);
+
+        f->cheatDot = CCLabelBMFont::create(".", "bigFont.fnt");
+        f->cheatDot->setAnchorPoint({1.f, 0.f});
+        f->cheatDot->setPosition({win.width - 4.f, 0.f});
+        f->cheatDot->setID("cheat-indicator"_spr);
+        this->addChild(f->cheatDot, 1000);
+        return true;
+    }
+
+    // StartPos Switcher - sber start posu pri nacitani levelu
+    void addObject(GameObject* object) {
+        PlayLayer::addObject(object);
+        if (object && object->m_objectID == 31) {
+            m_fields->startPos.push_back(static_cast<StartPosObject*>(object));
+        }
+    }
+
+    void switchStartPos(int dir) {
+        auto f = m_fields.self();
+        int count = static_cast<int>(f->startPos.size());
+        if (count == 0) return;
+        f->startPosIndex += dir;
+        if (f->startPosIndex >= count) f->startPosIndex = -1;
+        if (f->startPosIndex < -1) f->startPosIndex = count - 1;
+        m_startPosObject = f->startPosIndex < 0 ? nullptr : f->startPos[f->startPosIndex].data();
+        if (m_isPracticeMode) this->resetLevelFromStart();
+        else this->resetLevel();
+    }
+
+    // Noclip (+ Noclip Limits) + Safe Mode + Best Run + Respawn Time
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        // anticheat spike musi projit, jinak hra beh oznaci jako podezrely
+        if (nova::on("noclip") && object != m_anticheatSpike) {
+            auto& s = nova::stats();
+            bool limitHit = false;
+            if (nova::on("noclip-limit")) {
+                float acc = s.frames ? 100.f * (s.frames - s.deadFrames) / s.frames : 100.f;
+                limitHit = acc < nova::value("noclip-limit-acc", 90.f);
+            }
+            if (!limitHit) {
+                s.deadThisFrame = true;
+                return;
+            }
+        }
+        bool wasDead = player && player->m_isDead;
+        if (object != m_anticheatSpike && player && !wasDead) {
+            nova::stats().recordRun(this->getCurrentPercent());
+        }
+        {
+            nova::SafeModeGuard guard(this);
+            PlayLayer::destroyPlayer(player, object);
+        }
+
+        // Respawn Time - vlastni zpozdeni respawnu
+        if (nova::on("respawn-time") && object != m_anticheatSpike && player == m_player1
+            && !wasDead && player->m_isDead) {
+            Ref<PlayLayer> self = this;
+            this->runAction(CCSequence::create(
+                CCDelayTime::create(nova::value("respawn-time-value", 0.5f)),
+                CallFuncExt::create([self] {
+                    if (PlayLayer::get() != self.data() || !self->m_player1 || !self->m_player1->m_isDead) return;
+                    g_ownRespawn = true;
+                    self->delayedResetLevel();
+                    g_ownRespawn = false;
+                }),
+                nullptr
+            ));
+        }
+    }
+
+    // Respawn Time - puvodni respawn hry se pri zapnutem hacku preskoci
+    void delayedResetLevel() {
+        if (nova::on("respawn-time") && !g_ownRespawn) return;
+        PlayLayer::delayedResetLevel();
+    }
+
+    // Safe Mode
+    void levelComplete() {
+        nova::stats().recordRun(100.f);
+        nova::SafeModeGuard guard(this);
+        PlayLayer::levelComplete();
+    }
+
+    // No New Best Popup
+    void showNewBest(bool newReward, int orbs, int diamonds, bool demonKey, bool noRetry, bool noTitle) {
+        if (nova::on("no-new-best")) return;
+        PlayLayer::showNewBest(newReward, orbs, diamonds, demonKey, noRetry, noTitle);
+    }
+
+    // No Circle Effect
+    void spawnCircle() {
+        if (nova::on("no-circle-effect")) return;
+        PlayLayer::spawnCircle();
+    }
+
+    // Instant Complete + reset statistik
+    void resetLevel() {
+        PlayLayer::resetLevel();
+        auto& s = nova::stats();
+        s.resetAttempt();
+        s.runStart = this->getCurrentPercent();
+
+        if (!nova::on("instant-complete")) return;
+        Ref<PlayLayer> self = this;
+        queueInMainThread([self] {
+            if (PlayLayer::get() != self.data()) return;
+            if (self->m_levelEndAnimationStarted || self->m_hasCompletedLevel) return;
+            self->levelComplete();
+        });
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        auto f = m_fields.self();
+        auto& s = nova::stats();
+
+        // Noclip statistiky
+        s.frames++;
+        if (s.deadThisFrame) {
+            s.deadFrames++;
+            if (!s.wasDead) s.noclipDeaths++;
+        }
+        s.wasDead = s.deadThisFrame;
+        s.deadThisFrame = false;
+
+        // Show Hitboxes
+        if (nova::wantHitboxes(this)) {
+            f->hitboxesForced = true;
+            this->updateDebugDraw();
+        }
+        else if (f->hitboxesForced) {
+            f->hitboxesForced = false;
+            if (!m_isDebugDrawEnabled && m_debugDrawNode) {
+                m_debugDrawNode->clear();
+                m_debugDrawNode->setVisible(false);
+            }
+        }
+
+        // Hide Player
+        bool hide = nova::on("hide-player");
+        if (hide || f->playerHidden) {
+            if (m_player1) m_player1->setVisible(!hide);
+            if (m_player2 && m_gameState.m_isDualMode) m_player2->setVisible(!hide);
+            f->playerHidden = hide;
+        }
+
+        // Auto Clicker
+        if (nova::on("auto-clicker") && !m_isPaused) {
+            int interval = std::max(1, static_cast<int>(nova::value("auto-clicker-interval", 5.f)));
+            if (++f->clickTimer >= interval) {
+                f->clickTimer = 0;
+                f->clickDown = !f->clickDown;
+                this->handleButton(f->clickDown, 1, true);
+            }
+        }
+        else if (f->clickDown) {
+            f->clickDown = false;
+            this->handleButton(false, 1, true);
+        }
+
+        this->updateStatus();
+    }
+
+    void updateStatus() {
+        auto f = m_fields.self();
+        if (!f->status) return;
+        auto& s = nova::stats();
+
+        float realDt = CCDirector::get()->getDeltaTime();
+        if (realDt > 0.f) f->fps = f->fps * 0.9f + (1.f / realDt) * 0.1f;
+
+        double now = nova::nowSeconds();
+        while (!s.clicks.empty() && now - s.clicks.front() > 1.0) s.clicks.pop_front();
+
+        bool hidden = nova::on("hide-status");
+        float scale = nova::value("status-scale", 0.4f);
+        auto opacity = static_cast<GLubyte>(nova::value("status-opacity", 0.8f) * 255.f);
+
+        std::string text;
+        auto line = [&](std::string const& l) { text += l; text += '\n'; };
+
+        if (nova::on("status-testmode") && m_isTestMode) line("Testmode");
+        if (nova::on("status-fps")) line(fmt::format("FPS: {}", static_cast<int>(f->fps + 0.5f)));
+        if (nova::on("status-cps")) line(fmt::format("CPS: {}", s.clicks.size()));
+        if (nova::on("status-noclip-acc")) {
+            float acc = s.frames ? 100.f * (s.frames - s.deadFrames) / s.frames : 100.f;
+            line(fmt::format("Accuracy: {:.2f}%", acc));
+        }
+        if (nova::on("status-noclip-deaths")) line(fmt::format("Deaths: {}", s.noclipDeaths));
+        if (nova::on("status-attempts")) line(fmt::format("Attempt {}", m_attempts));
+        if (nova::on("status-jumps")) line(fmt::format("Jumps: {}", s.jumps));
+        if (nova::on("status-percent")) line(fmt::format("{:.2f}%", this->getCurrentPercent()));
+        if (nova::on("status-level-time")) line(fmt::format("Time: {:.2f}s", m_gameState.m_levelTime));
+        if (nova::on("status-session")) {
+            int sec = static_cast<int>(now - s.sessionStart);
+            line(fmt::format("Session: {}:{:02}:{:02}", sec / 3600, (sec / 60) % 60, sec % 60));
+        }
+        if (nova::on("status-clock")) line(clockString());
+        if (nova::on("status-frames")) line(fmt::format("Frame: {}", s.frames));
+        if (nova::on("startpos-switcher") && !f->startPos.empty()) {
+            line(fmt::format("StartPos {}/{}", f->startPosIndex + 1, f->startPos.size()));
+        }
+        if (nova::on("status-best-run")) line(fmt::format("Best Run: {:.0f}-{:.0f}%", s.bestFrom, s.bestTo));
+        if (m_player1) {
+            if (nova::on("status-position")) {
+                auto p = m_player1->getPosition();
+                line(fmt::format("X: {:.1f} Y: {:.1f}", p.x, p.y));
+            }
+            if (nova::on("status-velocity")) line(fmt::format("Y Vel: {:.2f}", m_player1->m_yVelocity));
+            if (nova::on("status-dead")) line(fmt::format("Dead: {}", m_player1->m_isDead ? "yes" : "no"));
+        }
+
+        f->status->setString(text.c_str());
+        f->status->setScale(scale);
+        f->status->setOpacity(opacity);
+        f->status->setVisible(!hidden && !text.empty());
+
+        bool cheats = nova::Hacks::get().safeModeActive();
+        f->cheatDot->setColor(cheats ? ccColor3B{255, 60, 60} : ccColor3B{60, 255, 60});
+        f->cheatDot->setVisible(!hidden && nova::on("status-cheat-indicator"));
+    }
+};
+
+namespace nova {
+
+void switchStartPos(int dir) {
+    if (auto pl = PlayLayer::get()) {
+        static_cast<NovaPlayLayer*>(pl)->switchStartPos(dir);
+    }
+}
+
+} // namespace nova
+
+# Nova Menu (Geode mod pro GD 2.2091, Geode 6.1)
+
+## Sestaveni na Windows
+1. Nainstaluj Visual Studio 2022 (C++ desktop), CMake a Geode CLI.
+2. `geode sdk install` a `geode sdk install-binaries`
+3. Ve slozce projektu: `geode build`
+4. Vysledny `build/pitr.novamenu.geode` zkopiruj do `Geometry Dash/geode/mods` (geode build ho obvykle nainstaluje sam).
+
+## Sestaveni pres GitHub Actions
+Nahraj projekt do GitHub repa, workflow `Build Nova Menu` vytvori `.geode` v Artifacts.
+
+## Ovladani
+- **Tab** otevre/zavre menu (zmena v okne Nova Menu).
+- **Pravy klik** na hack: popis, nastaveni/smazani klavesy.
+- Dvojklik na slider Speed = reset na 1.0.
+
+## Struktura
+- `Registry.cpp` - definice vsech hacku (pridani noveho = 1 radek)
+- `Hacks.*` - registr, ukladani, Safe Mode logika
+- `Keybinds.cpp` - hook klavesnice (menu + keybindy)
+- `Gui.cpp` - ImGui okna a tema
+- `PlayLayer.cpp, PlayerObject.cpp, ...` - hooky podle trid GD (PlayLayer, PlayerObject, ...)
+
+#include "Hacks.hpp"
+
+namespace nova {
+
+// Jedine misto, kde se hacky definuji. Novy hack = radek sem + hook v prislusnem .cpp
+void registerHacks() {
+    auto& h = Hacks::get();
+
+    // ---- Level ----
+    h.addToggle("noclip", "Noclip", "Level", "Hrac nemuze umrit.", true);
+    h.addToggle("instant-complete", "Instant Complete", "Level", "Level se po startu ihned dokonci.", true);
+    h.addToggle("jump-hack", "Jump Hack", "Level", "Skakani i ve vzduchu.", true);
+    h.addToggle("freeze-player", "Freeze Player", "Level", "Zastavi pohyb hrace.", true);
+    h.addToggle("auto-clicker", "Auto Clicker", "Level", "Automaticky klika.", true);
+    h.addFloat("auto-clicker-interval", "Click Interval", "Level", "Pocet snimku mezi stisknutim a pustenim.", 5.f, 1.f, 60.f);
+    h.addToggle("force-platformer", "Force Platformer", "Level", "Kazdy level jako platformer (plati po znovunacteni).", true);
+    h.addToggle("noclip-limit", "Noclip Limits", "Level", "S noclipem umres, kdyz presnost klesne pod limit.", true);
+    h.addFloat("noclip-limit-acc", "Min Accuracy", "Level", "Minimalni noclip presnost v %.", 90.f, 0.f, 100.f);
+    h.addToggle("startpos-switcher", "StartPos Switcher", "Level", "Q / E prepina start posy.");
+    h.addToggle("respawn-time", "Respawn Time", "Level", "Vlastni doba do respawnu.");
+    h.addFloat("respawn-time-value", "Respawn (s)", "Level", "Doba do respawnu v sekundach.", 0.5f, 0.f, 2.f);
+    h.addToggle("show-hitboxes", "Show Hitboxes", "Level", "Zobrazi hitboxy i mimo practice.");
+    h.addToggle("hitboxes-on-death", "Show Hitboxes on Death", "Level", "Hitboxy se ukazou po smrti.");
+    h.addToggle("hide-pause-menu", "Hide Pause Menu", "Level", "Pause menu je neviditelne (Esc dal funguje).");
+    h.addToggle("no-new-best", "No New Best Popup", "Level", "Bez okna New Best.");
+    h.addToggle("confirm-exit", "Confirm Exit", "Level", "Potvrzeni pred odchodem z levelu.");
+    h.addToggle("confirm-reset", "Confirm Reset", "Level", "Potvrzeni pred restartem.");
+    h.addToggle("confirm-full-reset", "Confirm Full Reset", "Level", "Potvrzeni pred restartem od zacatku.");
+    h.addToggle("confirm-practice", "Confirm Practice", "Level", "Potvrzeni pred prepnutim do practice.");
+    h.addToggle("confirm-normal", "Confirm Normal", "Level", "Potvrzeni pred prepnutim do normal modu.");
+
+    // ---- Cosmetic ----
+    h.addToggle("no-particles", "No Particles", "Cosmetic", "Nevykresluje particly.");
+    h.addToggle("no-shake", "No Shake", "Cosmetic", "Vypne otresy kamery.");
+    h.addToggle("no-camera-zoom", "No Camera Zoom", "Cosmetic", "Ignoruje zoom triggery.");
+    h.addToggle("no-mirror", "No Mirror", "Cosmetic", "Ignoruje mirror portaly.");
+    h.addToggle("no-glow", "No Glow", "Cosmetic", "Objekty bez glow (projevi se po znovunacteni levelu).");
+    h.addToggle("no-death-effect", "No Death Effect", "Cosmetic", "Bez efektu smrti.");
+    h.addToggle("no-respawn-flash", "No Respawn Flash", "Cosmetic", "Bez probliknuti pri respawnu.");
+    h.addToggle("no-circle-effect", "No Circle Effect", "Cosmetic", "Bez kruhovych efektu.");
+    h.addToggle("no-portal-circle", "No Portal Circle", "Cosmetic", "Bez kruhu pri pruchodu portalem.");
+    h.addToggle("no-trail", "No Trail", "Cosmetic", "Skryje stopu hrace.");
+    h.addToggle("trail-always-on", "Trail Always On", "Cosmetic", "Stopa hrace je videt porad.");
+    h.addToggle("no-wave-trail", "No Wave Trail", "Cosmetic", "Skryje stopu wave.");
+    h.addToggle("no-pulse", "No Pulse", "Cosmetic", "Objekty nepulzuji do rytmu hudby.");
+    h.addToggle("no-wave-pulse", "No Wave Pulse", "Cosmetic", "Wave stopa nemeni sirku podle hudby.");
+    h.addToggle("wave-pulse-size", "Wave Pulse Size", "Cosmetic", "Vlastni sila pulzu wave stopy.");
+    h.addFloat("wave-pulse-size-value", "Pulse Size", "Cosmetic", "Nasobek pulzu wave stopy.", 1.f, 0.1f, 3.f);
+    h.addToggle("solid-wave-trail", "Solid Wave Trail", "Cosmetic", "Neprusvitna stopa wave.");
+    h.addToggle("no-ghost-trail", "No Ghost Trail", "Cosmetic", "Bez ghost efektu.");
+    h.addToggle("no-dash-fire", "No Dash Fire", "Cosmetic", "Bez ohne pri dashi.");
+    h.addToggle("no-robot-fire", "No Robot Fire", "Cosmetic", "Bez ohne robota.");
+    h.addToggle("no-spider-dash", "No Spider Dash", "Cosmetic", "Bez efektu teleportu spidera.");
+    h.addToggle("no-end-shake", "No End Shake", "Cosmetic", "Bez otresu pri dokonceni levelu.");
+    h.addToggle("player-on-top", "Player on Top", "Cosmetic", "Hrac se kresli nad objekty (po znovunacteni levelu).");
+    h.addToggle("hide-player", "Hide Player", "Cosmetic", "Skryje hrace.");
+    h.addToggle("hide-pause-button", "Hide Pause Button", "Cosmetic", "Skryje tlacitko pauzy (po znovunacteni levelu).");
+
+    // ---- Status ----
+    h.addToggle("hide-status", "Hide Status", "Status", "Docasne skryje vsechny labely.");
+    h.addFloat("status-scale", "Scale", "Status", "Velikost labelu.", 0.4f, 0.2f, 1.f);
+    h.addFloat("status-opacity", "Opacity", "Status", "Pruhlednost labelu.", 0.8f, 0.1f, 1.f);
+    h.addToggle("status-cheat-indicator", "Cheat Indicator", "Status", "Tecka vpravo dole: cervena = cheaty, zelena = cisto.");
+    h.addToggle("status-testmode", "Testmode", "Status", "Zobrazi Testmode pri start pos / safe mode.");
+    h.addToggle("status-fps", "FPS Counter", "Status", "Snimky za sekundu.");
+    h.addToggle("status-cps", "CPS Counter", "Status", "Kliknuti za sekundu.");
+    h.addToggle("status-noclip-acc", "Noclip Accuracy", "Status", "Procento snimku bez smrti.");
+    h.addToggle("status-noclip-deaths", "Noclip Deaths", "Status", "Pocet smrti s noclipem.");
+    h.addToggle("status-attempts", "Attempts", "Status", "Cislo pokusu.");
+    h.addToggle("status-jumps", "Jumps", "Status", "Pocet skoku v pokusu.");
+    h.addToggle("status-percent", "Percentage", "Status", "Presne procento.");
+    h.addToggle("status-best-run", "Best Run", "Status", "Nejdelsi beh v teto relaci.");
+    h.addToggle("status-level-time", "Level Time", "Status", "Cas v levelu.");
+    h.addToggle("status-session", "Session Time", "Status", "Cas od spusteni hry.");
+    h.addToggle("status-clock", "Clock", "Status", "Aktualni cas.");
+    h.addToggle("status-frames", "Frame Counter", "Status", "Snimky v pokusu.");
+    h.addToggle("status-position", "Position", "Status", "Pozice hrace.");
+    h.addToggle("status-velocity", "Velocity", "Status", "Vertikalni rychlost hrace.");
+    h.addToggle("status-dead", "Dead", "Status", "Zda je hrac mrtvy.");
+
+    // ---- Bypass ----
+    h.addToggle("unlock-icons", "Unlock Icons", "Bypass", "Vsechny ikony a barvy odemcene (jen lokalne).");
+    h.addToggle("unlock-items", "Unlock Shop Items", "Bypass", "Polozky obchodu a vaultu odemcene (jen lokalne).");
+    h.addToggle("text-length", "Text Length", "Bypass", "Bez limitu delky textu.");
+    h.addToggle("char-filter", "Character Filter", "Bypass", "Povoli vsechny znaky v textovych polich.");
+
+    // ---- Creator ----
+    h.addToggle("copy-hack", "Copy Hack", "Creator", "Kazdy level jde zkopirovat.");
+    h.addToggle("verify-hack", "Verify Hack", "Creator", "Upload bez verifikace.");
+    h.addToggle("free-scroll", "Free Scroll", "Creator", "Neomezeny posun v editoru.");
+    h.addToggle("level-edit", "Level Edit", "Creator", "Tlacitko Edit v pauze i u cizich levelu.");
+
+    // ---- Speedhack ----
+    h.addToggle("speedhack", "Enabled", "Speedhack", "Zapne zmenu rychlosti hry.", true);
+    h.addFloat("speedhack-value", "Speed", "Speedhack", "Nasobek rychlosti hry.", 1.f, 0.1f, 3.f);
+    h.addToggle("speedhack-audio", "Speedhack Audio", "Speedhack", "Hudba se zrychli/zpomali spolu s hrou.", false, true);
+
+    // ---- Display / Universal ----
+    h.addToggle("fps-bypass", "FPS Bypass", "Display", "Vlastni limit FPS.");
+    h.addFloat("fps-value", "FPS", "Display", "Cilove FPS.", 240.f, 30.f, 1000.f);
+    h.addToggle("frame-extrapolation", "Frame Extrapolation", "Display", "Plynulejsi obraz pri FPS nad 240 (jen vizualni).");
+    h.addToggle("lock-cursor", "Lock Cursor", "Display", "Mys zustane v okne behem hrani.");
+    h.addToggle("pitch-shifter", "Pitch Shifter", "Display", "Zmena vysky hudby.");
+    h.addFloat("pitch-value", "Pitch", "Display", "Nasobek vysky tonu.", 1.f, 0.5f, 2.f);
+    h.addToggle("no-transition", "No Transition", "Display", "Okamzite prepinani obrazovek.");
+
+    // ---- Cheat Safety ----
+    h.addToggle("auto-safe-mode", "Auto Safe Mode", "Cheat Safety", "Neuklada progres, kdyz je zapnuty cheat.", false, true);
+    h.addToggle("safe-mode", "Safe Mode", "Cheat Safety", "Nikdy neuklada progres.");
+}
+
+} // namespace nova
+
+#pragma once
+#include <Geode/Geode.hpp>
+#include "Hacks.hpp"
+
+namespace nova {
+
+// Po dobu existence docasne prepne level do "test modu" (jako start pos),
+// takze hra neulozi progres. Puvodni hodnota se vzdy vrati.
+struct SafeModeGuard {
+    GJBaseGameLayer* layer;
+    bool old;
+    explicit SafeModeGuard(GJBaseGameLayer* l) : layer(l), old(l->m_isTestMode) {
+        if (Hacks::get().safeModeActive()) layer->m_isTestMode = true;
+    }
+    ~SafeModeGuard() { layer->m_isTestMode = old; }
+};
+
+} // namespace nova
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/CCScheduler.hpp>
+#include "Hacks.hpp"
+#include <imgui-cocos.hpp>
+
+#ifdef GEODE_IS_WINDOWS
+#include <Windows.h>
+#endif
+
+using namespace geode::prelude;
+
+namespace {
+
+float g_lastPitch = 1.f;
+
+void applyPitch(float pitch) {
+    if (pitch == g_lastPitch) return;
+    auto engine = FMODAudioEngine::get();
+    if (!engine || !engine->m_globalChannel) return;
+    engine->m_globalChannel->setPitch(pitch);
+    g_lastPitch = pitch;
+}
+
+float g_lastFps = 0.f;
+
+// FPS Bypass - nastavi interval vykreslovani (0 = puvodni 60 FPS)
+void applyFps() {
+    float want = nova::on("fps-bypass") ? nova::value("fps-value", 240.f) : 0.f;
+    if (want == g_lastFps) return;
+    g_lastFps = want;
+    CCDirector::get()->setAnimationInterval(want > 0.f ? 1.0 / want : 1.0 / 60.0);
+}
+
+// Lock Cursor - mys zustane v okne hry, dokud se hraje (ne v pauze ani s otevrenym menu)
+void applyCursorLock() {
+#ifdef GEODE_IS_WINDOWS
+    static bool locked = false;
+    auto pl = PlayLayer::get();
+    bool want = nova::on("lock-cursor") && pl && !pl->m_isPaused && !ImGuiCocos::get().isVisible();
+    if (want) {
+        HWND hwnd = GetForegroundWindow();
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (hwnd && pid == GetCurrentProcessId()) {
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            POINT tl{rc.left, rc.top};
+            POINT br{rc.right, rc.bottom};
+            ClientToScreen(hwnd, &tl);
+            ClientToScreen(hwnd, &br);
+            RECT clip{tl.x, tl.y, br.x, br.y};
+            ClipCursor(&clip);
+            locked = true;
+        }
+        else {
+            want = false;
+        }
+    }
+    if (!want && locked) {
+        ClipCursor(nullptr);
+        locked = false;
+    }
+#endif
+}
+
+} // namespace
+
+class $modify(NovaScheduler, CCScheduler) {
+    void update(float dt) {
+        float speed = nova::on("speedhack") ? nova::value("speedhack-value", 1.f) : 1.f;
+        float pitch = nova::on("speedhack-audio") ? speed : 1.f;
+        if (nova::on("pitch-shifter")) pitch *= nova::value("pitch-value", 1.f);
+        applyPitch(pitch);
+        applyCursorLock();
+        applyFps();
+        CCScheduler::update(dt * speed);
+    }
+};
+
+#pragma once
+#include <chrono>
+#include <deque>
+
+namespace nova {
+
+// Sdilene statistiky pro Status labely (plni je hooky PlayLayer/PlayerObject/GJBaseGameLayer)
+struct Stats {
+    int frames = 0;          // snimky od posledniho restartu
+    int deadFrames = 0;      // snimky, kdy by hrac bez noclipu umrel
+    int noclipDeaths = 0;
+    bool deadThisFrame = false;
+    bool wasDead = false;
+    int jumps = 0;
+    std::deque<double> clicks; // casy kliknuti (pro CPS)
+    float runStart = 0.f;
+    float bestFrom = 0.f;
+    float bestTo = 0.f;
+    double sessionStart = 0.0;
+
+    void resetAttempt() {
+        frames = deadFrames = noclipDeaths = jumps = 0;
+        deadThisFrame = wasDead = false;
+    }
+    void recordRun(float end) {
+        if (end - runStart > bestTo - bestFrom) {
+            bestFrom = runStart;
+            bestTo = end;
+        }
+    }
+};
+
+// StartPos Switcher (implementace v PlayLayer.cpp), dir = -1 / +1
+void switchStartPos(int dir);
+
+inline Stats& stats() {
+    static Stats s;
+    return s;
+}
+
+inline double nowSeconds() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+} // namespace nova
