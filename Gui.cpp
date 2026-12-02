@@ -1,10 +1,14 @@
 #include "Gui.hpp"
 #include "Hacks.hpp"
+#include "Stats.hpp"
+#include "Inputs.hpp"
+#include "Macro.hpp"
 
 #include <Geode/Geode.hpp>
 #include <imgui-cocos.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 
 using namespace geode::prelude;
 
@@ -12,7 +16,7 @@ namespace nova::gui {
 
 namespace {
 
-constexpr float WINDOW_WIDTH = 190.f;
+constexpr float WINDOW_WIDTH = 215.f;
 
 struct Settings {
     int menuKey = static_cast<int>(enumKeyCodes::KEY_Tab);
@@ -23,6 +27,10 @@ struct Settings {
 Settings g_settings;
 Hack* g_listening = nullptr;   // hack, kteremu se prave nastavuje klavesa
 bool g_listeningMenuKey = false;
+inputs::Bind* g_listeningInput = nullptr; // vlastni ovladani hrace, kteremu se nastavuje klavesa
+char g_macroName[64] = "macro";
+std::vector<std::string> g_macroList;
+std::string g_macroStatus;
 char g_search[64] = {};
 bool g_resetLayout = false;
 
@@ -106,20 +114,19 @@ bool matchesSearch(Hack const& hack) {
     return lower(hack.name).find(lower(g_search)) != std::string::npos;
 }
 
-void drawHackContext(Hack& hack) {
-    if (ImGui::BeginPopupContextItem(hack.id.c_str())) {
-        ImGui::TextDisabled("%s", hack.desc.c_str());
-        ImGui::Separator();
-        if (hack.type == HackType::Toggle) {
-            ImGui::Text("Klavesa: %s", keyName(hack.key).c_str());
-            if (ImGui::MenuItem("Nastavit klavesu")) {
-                g_listening = &hack;
-            }
-            if (hack.key != 0 && ImGui::MenuItem("Smazat klavesu")) {
-                Hacks::get().setKey(hack, 0);
-            }
-        }
-        ImGui::EndPopup();
+void drawKeybindButton(Hack& hack) {
+    // ImGui v GD dostava jen leve tlacitko mysi, proto keybind pres tlacitko vpravo
+    std::string label = g_listening == &hack ? std::string("...") : keyName(hack.key);
+    float w = std::max(ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.f, 28.f * g_settings.scale);
+    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - w);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.f, 0.f, 0.f, 0.f));
+    ImGui::PushStyleColor(ImGuiCol_Text, hack.key ? accent(1.3f) : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+    if (ImGui::Button((label + "##kb-" + hack.id).c_str(), ImVec2(w, 0.f))) {
+        g_listening = &hack;
+    }
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Klik = nastavit klavesu\nEsc = zrusit, Backspace = smazat");
     }
 }
 
@@ -130,10 +137,10 @@ void drawHack(Hack& hack) {
         if (ImGui::Checkbox(hack.name.c_str(), &v)) {
             hacks.setEnabled(hack, v);
         }
-        if (hack.key != 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("[%s]", keyName(hack.key).c_str());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("%s", hack.desc.c_str());
         }
+        drawKeybindButton(hack);
     }
     else {
         float v = hack.value;
@@ -145,10 +152,9 @@ void drawHack(Hack& hack) {
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             hacks.setValue(hack, hack.def);
         }
-    }
-    drawHackContext(hack);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("%s", hack.desc.c_str());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+            ImGui::SetTooltip("%s\n(dvojklik = vychozi hodnota)", hack.desc.c_str());
+        }
     }
 }
 
@@ -206,6 +212,12 @@ void drawMenuWindow() {
         if (ImGui::Button(pl->m_isPracticeMode ? "Normal Mode" : "Practice Mode", ImVec2(-1.f, 0.f))) {
             pl->togglePracticeMode(!pl->m_isPracticeMode);
         }
+        if (ImGui::Button("Uncomplete Level", ImVec2(-1.f, 0.f)) && pl->m_level) {
+            GameStatsManager::get()->uncompleteLevel(pl->m_level);
+        }
+    }
+    if (ImGui::Button("Otevrit save slozku", ImVec2(-1.f, 0.f))) {
+        file::openFolder(dirs::getSaveDir());
     }
 
     auto& hacks = Hacks::get();
@@ -213,6 +225,78 @@ void drawMenuWindow() {
         ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "Safe Mode aktivni");
     }
     ImGui::End();
+}
+
+void drawInputBind(inputs::Bind& bind) {
+    ImGui::TextUnformatted(bind.name.c_str());
+    std::string label = g_listeningInput == &bind ? std::string("...") : keyName(bind.key);
+    float w = std::max(ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.f, 28.f * g_settings.scale);
+    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - w);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.f, 0.f, 0.f, 0.f));
+    ImGui::PushStyleColor(ImGuiCol_Text, bind.key ? accent(1.3f) : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+    if (ImGui::Button((label + "##in-" + bind.id).c_str(), ImVec2(w, 0.f))) {
+        g_listeningInput = &bind;
+    }
+    ImGui::PopStyleColor(2);
+}
+
+// Okno Keybinds: vlastni ovladani hrace + prehled klaves u hacku
+void drawKeybindsExtra() {
+    ImGui::SeparatorText("Ovladani hrace");
+    for (auto& bind : inputs::binds()) drawInputBind(bind);
+
+    ImGui::SeparatorText("Klavesy hacku");
+    bool any = false;
+    for (auto hack : Hacks::get().all()) {
+        if (hack->key == 0) continue;
+        any = true;
+        ImGui::TextUnformatted(hack->name.c_str());
+        auto k = keyName(hack->key);
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(k.c_str()).x);
+        ImGui::TextDisabled("%s", k.c_str());
+    }
+    if (!any) ImGui::TextDisabled("Zadne klavesy");
+    if (any && ImGui::Button("Smazat vsechny klavesy", ImVec2(-1.f, 0.f))) {
+        for (auto hack : Hacks::get().all()) Hacks::get().setKey(*hack, 0);
+    }
+}
+
+// Okno Replay: nahravani, prehravani a soubory maker
+void drawReplayExtra() {
+    using macro::Mode;
+    auto mode = macro::mode();
+    char const* modeName = mode == Mode::Record ? "Nahravani" : mode == Mode::Play ? "Prehravani" : "Vypnuto";
+    ImGui::Text("Stav: %s", modeName);
+    ImGui::Text("Vstupu: %d", static_cast<int>(macro::inputs().size()));
+
+    float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    if (ImGui::Button(mode == Mode::Record ? "Stop##rec" : "Record", ImVec2(half, 0.f))) {
+        macro::setMode(mode == Mode::Record ? Mode::Off : Mode::Record);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(mode == Mode::Play ? "Stop##play" : "Play", ImVec2(half, 0.f))) {
+        macro::setMode(mode == Mode::Play ? Mode::Off : Mode::Play);
+    }
+    if (ImGui::Button("Smazat vstupy", ImVec2(-1.f, 0.f))) macro::clear();
+
+    ImGui::SeparatorText("Soubor");
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputTextWithHint("##macroname", "nazev", g_macroName, sizeof(g_macroName));
+    if (ImGui::Button("Save", ImVec2(half, 0.f))) {
+        g_macroStatus = macro::save(g_macroName) ? "Ulozeno" : "Ulozeni selhalo";
+        g_macroList = macro::list();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Load", ImVec2(half, 0.f))) {
+        g_macroStatus = macro::load(g_macroName) ? "Nacteno" : "Soubor nenalezen";
+    }
+    if (ImGui::Button("Obnovit seznam", ImVec2(-1.f, 0.f))) g_macroList = macro::list();
+    for (auto const& name : g_macroList) {
+        if (ImGui::Selectable(name.c_str(), name == g_macroName)) {
+            std::snprintf(g_macroName, sizeof(g_macroName), "%s", name.c_str());
+        }
+    }
+    if (!g_macroStatus.empty()) ImGui::TextDisabled("%s", g_macroStatus.c_str());
 }
 
 void drawCategoryWindows() {
@@ -224,18 +308,23 @@ void drawCategoryWindows() {
             if (!matchesSearch(*hack)) continue;
             drawHack(*hack);
         }
+        if (category == "Keybinds") drawKeybindsExtra();
+        if (category == "Replay") drawReplayExtra();
         ImGui::End();
     }
 }
 
 void drawListeningPopup() {
-    if (!g_listening && !g_listeningMenuKey) return;
+    if (!isListening()) return;
     auto& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::Begin("##listen", nullptr,
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::Text("Stiskni klavesu pro: %s", g_listening ? g_listening->name.c_str() : "otevreni menu");
-    ImGui::TextDisabled("Esc = zrusit");
+    char const* target = g_listening ? g_listening->name.c_str()
+        : g_listeningInput ? g_listeningInput->name.c_str()
+        : "otevreni menu";
+    ImGui::Text("Stiskni klavesu pro: %s", target);
+    ImGui::TextDisabled("Esc = zrusit, Backspace = smazat");
     ImGui::End();
 }
 
@@ -250,6 +339,7 @@ void draw() {
 
 void init() {
     loadSettings();
+    inputs::load();
     ImGuiCocos::get()
         .setup([] {
             ImGui::GetIO().IniFilename = nullptr;
@@ -259,13 +349,24 @@ void init() {
     ImGuiCocos::get().setVisible(false);
 }
 
+bool isListening() {
+    return g_listening || g_listeningMenuKey || g_listeningInput;
+}
+
 bool handleKey(int key) {
     auto esc = static_cast<int>(enumKeyCodes::KEY_Escape);
 
     // nastavovani klavesy
     if (g_listening) {
-        if (key != esc) Hacks::get().setKey(*g_listening, key);
+        if (key == static_cast<int>(enumKeyCodes::KEY_Backspace)) Hacks::get().setKey(*g_listening, 0);
+        else if (key != esc) Hacks::get().setKey(*g_listening, key);
         g_listening = nullptr;
+        return true;
+    }
+    if (g_listeningInput) {
+        if (key == static_cast<int>(enumKeyCodes::KEY_Backspace)) inputs::setKey(*g_listeningInput, 0);
+        else if (key != esc) inputs::setKey(*g_listeningInput, key);
+        g_listeningInput = nullptr;
         return true;
     }
     if (g_listeningMenuKey) {
@@ -288,7 +389,14 @@ bool handleKey(int key) {
         return false;
     }
 
-    // keybindy hacku
+    // StartPos Switcher: Q = predchozi, E = dalsi
+    if (nova::on("startpos-switcher") && PlayLayer::get()) {
+        if (key == static_cast<int>(enumKeyCodes::KEY_Q)) { nova::switchStartPos(-1); return true; }
+        if (key == static_cast<int>(enumKeyCodes::KEY_E)) { nova::switchStartPos(1); return true; }
+    }
+
+    // keybindy hacku (volitelne vypnute v editoru)
+    if (nova::on("disable-keybinds-editor") && LevelEditorLayer::get()) return false;
     bool consumed = false;
     for (auto hack : Hacks::get().all()) {
         if (hack->type == HackType::Toggle && hack->key == key) {

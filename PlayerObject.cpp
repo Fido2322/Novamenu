@@ -14,9 +14,10 @@ class $modify(NovaPlayerObject, PlayerObject) {
         if (inLevel && nova::on("freeze-player")) return;
 
         CCPoint before = this->getPosition();
+        float beforeRot = this->getRotation();
         PlayerObject::update(dt);
         if (!inLevel) return;
-        nova::extra::playerStep(this, before);
+        nova::extra::playerStep(this, before, beforeRot);
 
         // Jump Hack - hrac je porad "na zemi", takze muze skocit i ve vzduchu
         if (nova::on("jump-hack")) m_isOnGround = true;
@@ -64,6 +65,12 @@ class $modify(NovaPlayerObject, PlayerObject) {
     void spawnDualCircle() {
         if (nova::on("no-circle-effect")) return;
         PlayerObject::spawnDualCircle();
+    }
+
+    // No Spider Dash
+    void playSpiderDashEffect(CCPoint from, CCPoint to) {
+        if (nova::on("no-spider-dash")) return;
+        PlayerObject::playSpiderDashEffect(from, to);
     }
 
     // No Portal Circle

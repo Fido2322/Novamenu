@@ -3,6 +3,8 @@
 #include "Hacks.hpp"
 #include "Stats.hpp"
 #include "Extrapolation.hpp"
+#include "Hitboxes.hpp"
+#include "Macro.hpp"
 
 using namespace geode::prelude;
 
@@ -16,7 +18,11 @@ class $modify(NovaBaseGameLayer, GJBaseGameLayer) {
         bool pl = this->isPlayLayer();
         if (pl) {
             nova::extra::restore(this);
-            nova::extra::beginFrame(this);
+            nova::extra::beginFrame(this, dt);
+            // Click Between Steps - vstup se zpracuje mezi kroky fyziky, ne az na konci snimku
+            if (nova::on("click-between-steps")) m_clickBetweenSteps = true;
+            // Replay - poslat nahrane vstupy pro aktualni krok
+            nova::macro::playFrame(this);
         }
         GJBaseGameLayer::update(dt);
         if (pl) nova::extra::apply(this);
@@ -24,7 +30,7 @@ class $modify(NovaBaseGameLayer, GJBaseGameLayer) {
 
     // Show Hitboxes: v PlayLayer docasne zapne debug draw i mimo practice
     void updateDebugDraw() {
-        if (!nova::on("show-hitboxes") || !this->isPlayLayer()) {
+        if (!nova::wantHitboxes(this) || !this->isPlayLayer()) {
             return GJBaseGameLayer::updateDebugDraw();
         }
         bool old = m_isDebugDrawEnabled;
@@ -34,9 +40,25 @@ class $modify(NovaBaseGameLayer, GJBaseGameLayer) {
         if (m_debugDrawNode) m_debugDrawNode->setVisible(true);
     }
 
+    // No Pulse - objekty nepulzuji do hudby: vizualizer dostane "ticho"
+    void updateAudioVisualizer() {
+        auto engine = FMODAudioEngine::get();
+        if (!nova::on("no-pulse") || !engine || !this->isPlayLayer()) {
+            return GJBaseGameLayer::updateAudioVisualizer();
+        }
+        float p1 = engine->m_pulse1, p2 = engine->m_pulse2, p3 = engine->m_pulse3;
+        engine->m_pulse1 = engine->m_pulse2 = engine->m_pulse3 = 0.f;
+        GJBaseGameLayer::updateAudioVisualizer();
+        engine->m_pulse1 = p1;
+        engine->m_pulse2 = p2;
+        engine->m_pulse3 = p3;
+    }
+
     // No Shake
     void shakeCamera(float duration, float strength, float interval) {
         if (nova::on("no-shake")) return;
+        // No End Shake - otresy pri dokonceni levelu
+        if (nova::on("no-end-shake") && this->isPlayLayer() && m_levelEndAnimationStarted) return;
         GJBaseGameLayer::shakeCamera(duration, strength, interval);
     }
 
@@ -54,8 +76,10 @@ class $modify(NovaBaseGameLayer, GJBaseGameLayer) {
 
     // CPS pocitadlo
     void handleButton(bool down, int button, bool isPlayer1) {
+        bool pl = this->isPlayLayer();
+        if (pl) nova::macro::record(this, button, down, isPlayer1);
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
-        if (down && this->isPlayLayer()) {
+        if (down && pl) {
             nova::stats().clicks.push_back(nova::nowSeconds());
         }
     }

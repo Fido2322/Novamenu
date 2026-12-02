@@ -6,8 +6,8 @@
 namespace nova::extra {
 
 void restore(GJBaseGameLayer* layer);    // zacatek snimku: vratit skutecne polohy
-void beginFrame(GJBaseGameLayer* layer); // zapamatovat polohu kamery pred fyzikou
-void playerStep(PlayerObject* player, cocos2d::CCPoint before); // volano po kazdem fyzikalnim kroku
+void beginFrame(GJBaseGameLayer* layer, float dt); // zapamatovat polohu kamery pred fyzikou
+void playerStep(PlayerObject* player, cocos2d::CCPoint before, float beforeRot); // volano po kazdem fyzikalnim kroku
 void apply(GJBaseGameLayer* layer);      // konec snimku: posunout hrace a kameru dopredu
 
 } // namespace nova::extra

@@ -27,10 +27,31 @@ bool g_confirmed = false;
     }
 
 class $modify(NovaPauseLayer, PauseLayer) {
-    // Hide Pause Menu
+    // Level Edit: hra ukaze tlacitko Edit jen u vlastnich levelu, proto se level
+    // na chvili tvari jako vlastni (GJLevelType::Editor)
+    static GJGameLevel* editableLevel() {
+        if (!nova::on("level-edit")) return nullptr;
+        auto pl = PlayLayer::get();
+        if (!pl || !pl->m_level || pl->m_level->m_levelType == GJLevelType::Editor) return nullptr;
+        return pl->m_level;
+    }
+
+    // Hide Pause Menu + Level Edit
     void customSetup() {
+        auto level = editableLevel();
+        auto old = level ? level->m_levelType : GJLevelType::Default;
+        if (level) level->m_levelType = GJLevelType::Editor;
         PauseLayer::customSetup();
+        if (level) level->m_levelType = old;
         if (nova::on("hide-pause-menu")) this->setVisible(false);
+    }
+
+    void onEdit(CCObject* sender) {
+        auto level = editableLevel();
+        auto old = level ? level->m_levelType : GJLevelType::Default;
+        if (level) level->m_levelType = GJLevelType::Editor;
+        PauseLayer::onEdit(sender);
+        if (level) level->m_levelType = old;
     }
 
     NOVA_CONFIRM(onQuit, "confirm-exit", "Opravdu odejit z levelu?")

@@ -26,6 +26,9 @@ class $modify(NovaGameObject, GameObject) {
 // Solid Wave Trail - normalni blending misto aditivniho
 class $modify(NovaHardStreak, HardStreak) {
     void updateStroke(float dt) {
+        // No Wave Pulse / Wave Pulse Size - sirka wave stopy podle hudby
+        if (nova::on("no-wave-pulse")) m_pulseSize = 1.f;
+        if (nova::on("wave-pulse-size")) m_pulseSize *= nova::value("wave-pulse-size-value", 1.f);
         HardStreak::updateStroke(dt);
         if (nova::on("solid-wave-trail")) {
             this->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});

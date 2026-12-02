@@ -30,6 +30,9 @@ struct Stats {
     }
 };
 
+// StartPos Switcher (implementace v PlayLayer.cpp), dir = -1 / +1
+void switchStartPos(int dir);
+
 inline Stats& stats() {
     static Stats s;
     return s;

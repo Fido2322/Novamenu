@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "Macro.hpp"
 
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -95,7 +96,8 @@ bool Hacks::cheatsActive() {
 }
 
 bool Hacks::safeModeActive() {
-    return this->on("safe-mode") || (this->on("auto-safe-mode") && this->cheatsActive());
+    bool cheats = this->cheatsActive() || macro::mode() == macro::Mode::Play;
+    return this->on("safe-mode") || (this->on("auto-safe-mode") && cheats);
 }
 
 std::vector<Hack*> Hacks::inCategory(std::string_view category) {

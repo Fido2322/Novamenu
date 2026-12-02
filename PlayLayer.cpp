@@ -4,10 +4,15 @@
 #include "Hacks.hpp"
 #include "SafeMode.hpp"
 #include "Stats.hpp"
+#include "Hitboxes.hpp"
+#include "Macro.hpp"
 
 using namespace geode::prelude;
 
 namespace {
+
+// true = volani delayedResetLevel prislo z naseho Respawn Time, ne z hry
+bool g_ownRespawn = false;
 
 std::string clockString() {
     std::time_t t = std::time(nullptr);
@@ -31,6 +36,8 @@ class $modify(NovaPlayLayer, PlayLayer) {
         int clickTimer = 0;
         bool clickDown = false;
         float fps = 60.f;
+        std::vector<Ref<StartPosObject>> startPos;
+        int startPosIndex = -1; // -1 = zacatek levelu
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -44,6 +51,18 @@ class $modify(NovaPlayLayer, PlayLayer) {
             m_isPlatformer = true;
             if (m_player1) m_player1->togglePlatformerMode(true);
             if (m_player2) m_player2->togglePlatformerMode(true);
+        }
+
+        // Player on Top
+        if (nova::on("player-on-top")) {
+            for (auto p : {m_player1, m_player2}) {
+                if (p && p->getParent()) p->getParent()->reorderChild(p, 99999);
+            }
+        }
+
+        // StartPos Switcher - vychozi je start pos, ktery vybrala hra
+        for (size_t i = 0; i < m_fields->startPos.size(); ++i) {
+            if (m_fields->startPos[i].data() == m_startPosObject) m_fields->startPosIndex = static_cast<int>(i);
         }
 
         // Status labely
@@ -63,18 +82,76 @@ class $modify(NovaPlayLayer, PlayLayer) {
         return true;
     }
 
-    // Noclip + Safe Mode + Best Run
+    // StartPos Switcher - sber start posu pri nacitani levelu
+    void addObject(GameObject* object) {
+        // Show Layout - dekorace se skryji (projevi se pri nacteni levelu)
+        if (object && nova::on("show-layout")
+            && (object->m_objectType == GameObjectType::Decoration || object->m_isDecoration)) {
+            object->m_isHide = true;
+        }
+        PlayLayer::addObject(object);
+        if (object && object->m_objectID == 31) {
+            m_fields->startPos.push_back(static_cast<StartPosObject*>(object));
+        }
+    }
+
+    void switchStartPos(int dir) {
+        auto f = m_fields.self();
+        int count = static_cast<int>(f->startPos.size());
+        if (count == 0) return;
+        f->startPosIndex += dir;
+        if (f->startPosIndex >= count) f->startPosIndex = -1;
+        if (f->startPosIndex < -1) f->startPosIndex = count - 1;
+        m_startPosObject = f->startPosIndex < 0 ? nullptr : f->startPos[f->startPosIndex].data();
+        if (m_isPracticeMode) this->resetLevelFromStart();
+        else this->resetLevel();
+    }
+
+    // Noclip (+ Noclip Limits) + Safe Mode + Best Run + Respawn Time
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         // anticheat spike musi projit, jinak hra beh oznaci jako podezrely
         if (nova::on("noclip") && object != m_anticheatSpike) {
-            nova::stats().deadThisFrame = true;
-            return;
+            auto& s = nova::stats();
+            bool limitHit = false;
+            if (nova::on("noclip-limit")) {
+                float acc = s.frames ? 100.f * (s.frames - s.deadFrames) / s.frames : 100.f;
+                limitHit = acc < nova::value("noclip-limit-acc", 90.f);
+            }
+            if (!limitHit) {
+                s.deadThisFrame = true;
+                return;
+            }
         }
-        if (object != m_anticheatSpike && player && !player->m_isDead) {
+        bool wasDead = player && player->m_isDead;
+        if (object != m_anticheatSpike && player && !wasDead) {
             nova::stats().recordRun(this->getCurrentPercent());
         }
-        nova::SafeModeGuard guard(this);
-        PlayLayer::destroyPlayer(player, object);
+        {
+            nova::SafeModeGuard guard(this);
+            PlayLayer::destroyPlayer(player, object);
+        }
+
+        // Respawn Time - vlastni zpozdeni respawnu
+        if (nova::on("respawn-time") && object != m_anticheatSpike && player == m_player1
+            && !wasDead && player->m_isDead) {
+            Ref<PlayLayer> self = this;
+            this->runAction(CCSequence::create(
+                CCDelayTime::create(nova::value("respawn-time-value", 0.5f)),
+                CallFuncExt::create([self] {
+                    if (PlayLayer::get() != self.data() || !self->m_player1 || !self->m_player1->m_isDead) return;
+                    g_ownRespawn = true;
+                    self->delayedResetLevel();
+                    g_ownRespawn = false;
+                }),
+                nullptr
+            ));
+        }
+    }
+
+    // Respawn Time - puvodni respawn hry se pri zapnutem hacku preskoci
+    void delayedResetLevel() {
+        if (nova::on("respawn-time") && !g_ownRespawn) return;
+        PlayLayer::delayedResetLevel();
     }
 
     // Safe Mode
@@ -99,6 +176,7 @@ class $modify(NovaPlayLayer, PlayLayer) {
     // Instant Complete + reset statistik
     void resetLevel() {
         PlayLayer::resetLevel();
+        nova::macro::onReset(this);
         auto& s = nova::stats();
         s.resetAttempt();
         s.runStart = this->getCurrentPercent();
@@ -127,7 +205,7 @@ class $modify(NovaPlayLayer, PlayLayer) {
         s.deadThisFrame = false;
 
         // Show Hitboxes
-        if (nova::on("show-hitboxes")) {
+        if (nova::wantHitboxes(this)) {
             f->hitboxesForced = true;
             this->updateDebugDraw();
         }
@@ -200,6 +278,9 @@ class $modify(NovaPlayLayer, PlayLayer) {
         }
         if (nova::on("status-clock")) line(clockString());
         if (nova::on("status-frames")) line(fmt::format("Frame: {}", s.frames));
+        if (nova::on("startpos-switcher") && !f->startPos.empty()) {
+            line(fmt::format("StartPos {}/{}", f->startPosIndex + 1, f->startPos.size()));
+        }
         if (nova::on("status-best-run")) line(fmt::format("Best Run: {:.0f}-{:.0f}%", s.bestFrom, s.bestTo));
         if (m_player1) {
             if (nova::on("status-position")) {
@@ -220,3 +301,13 @@ class $modify(NovaPlayLayer, PlayLayer) {
         f->cheatDot->setVisible(!hidden && nova::on("status-cheat-indicator"));
     }
 };
+
+namespace nova {
+
+void switchStartPos(int dir) {
+    if (auto pl = PlayLayer::get()) {
+        static_cast<NovaPlayLayer*>(pl)->switchStartPos(dir);
+    }
+}
+
+} // namespace nova
