@@ -34,7 +34,8 @@ struct State {
 State g;
 
 bool active(GJBaseGameLayer* layer) {
-    return nova::on("frame-extrapolation") && layer
+    // kdyz bezi fyzikalni extrapolace z CBF Extrapolate portu, vlastni linearni se vypne
+    return nova::on("frame-extrapolation") && !nova::on("physics-extrapolation") && layer
         && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == layer;
 }
 

@@ -101,6 +101,7 @@ void registerHacks() {
     h.addToggle("fps-bypass", "FPS Bypass", "Display", "Vlastni limit FPS.");
     h.addFloat("fps-value", "FPS", "Display", "Cilove FPS.", 240.f, 30.f, 1000.f);
     h.addToggle("frame-extrapolation", "Frame Extrapolation", "Display", "Plynulejsi obraz pri FPS nad 240 (jen vizualni).");
+    h.addToggle("physics-extrapolation", "Physics Extrapolation", "Display", "Fyzikalni extrapolace z modu CBF Extrapolate (port) - musi byt nainstalovany. Vypne vlastni Frame Extrapolation.");
     h.addToggle("frame-interpolation-mode", "Interpolation Mode", "Display", "Vyhlazeni mezi kroky misto predpovedi (plynulejsi, zpozdeni ~4 ms).");
     h.addToggle("lock-cursor", "Lock Cursor", "Display", "Mys zustane v okne behem hrani.");
     h.addToggle("pitch-shifter", "Pitch Shifter", "Display", "Zmena vysky hudby.");

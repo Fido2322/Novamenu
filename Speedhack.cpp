@@ -64,6 +64,17 @@ void applyCursorLock() {
 #endif
 }
 
+// Physics Extrapolation - ovlada samostatny mod CBF Extrapolate (port) pres jeho Soft Toggle
+void syncCbfExtrapolate() {
+    static int last = -1;
+    int want = nova::on("physics-extrapolation") ? 1 : 0;
+    if (want == last) return;
+    last = want;
+    if (auto mod = Loader::get()->getLoadedMod("pitr.cbfextrapolate-port")) {
+        (void)mod->setSettingValue<bool>("soft-toggle", want == 0);
+    }
+}
+
 } // namespace
 
 class $modify(NovaScheduler, CCScheduler) {
@@ -77,6 +88,7 @@ class $modify(NovaScheduler, CCScheduler) {
         if (nova::on("pitch-shifter")) pitch *= nova::value("pitch-value", 1.f);
         applyPitch(pitch);
         applyCursorLock();
+        syncCbfExtrapolate();
         applyFps();
         CCScheduler::update(dt * speed);
     }
